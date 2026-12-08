@@ -1,0 +1,2 @@
+# Definition of done
+Restore/build/test solution (SuperApp before rename, JobPilot after). Angular npm ci, npm run build, npm test -- --watch=false --browsers=ChromeHeadless. Docker compose up -d --build --wait and ps in isolated environment. Verify migrations, auth, ownership, errors, cancellation, regressions and API token route matcher. Record actual results; independent review if available; owner merges. LEGAL-001 gates commercial release.
