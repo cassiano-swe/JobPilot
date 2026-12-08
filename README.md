@@ -1,0 +1,113 @@
+# SuperApp
+
+SuperApp is a template with a .NET backend, an Angular frontend, PostgreSQL, JWT authentication and Docker Compose. A temporary percentage example demonstrates the API architecture.
+
+See the [architecture](docs/architecture.md), [development guide](docs/development-guide.md), and [testing strategy](docs/testing-strategy.md).
+
+## Layout
+
+`src/SuperApp.Domain` and `src/SuperApp.Application` contain the inner layers; `src/Infrastructure` provides technical adapters; `src/Presentation` contains both APIs and Angular. `tests/Unit` and `tests/Integration` separate test boundaries. `database` reserves migration and seed directories.
+
+## Prerequisites and configuration
+
+Install .NET 10 SDK, Node.js 22 and npm, Docker and Docker Compose. Copy `.env.example` to `.env` and supply local secrets. The signing key is Base64 text representing at least 32 random bytes. Compose reads `.env` from the project directory. Host-run .NET processes require environment variables or .NET user secrets configured separately. For example, configure both host-run APIs from the same shell:
+
+```sh
+export Jwt__Issuer='local-issuer'
+export Jwt__Audience='local-audience'
+export Jwt__SigningKey="$(openssl rand -base64 32)"
+export Jwt__AccessTokenLifetimeSeconds=1800
+export ConnectionStrings__Postgres='Host=localhost;Port=5432;Database=superapp;Username=superapp;Password=<your-local-password>'
+```
+
+Both APIs require the same issuer, audience and key at startup, including in Development. Replace any older plain-text key in both hosts together. For Compose, assign the output of `openssl rand -base64 32` to `JWT_SIGNING_KEY` in the ignored `.env` file. Never commit a real key. Explicit local CORS origins can be configured with `Cors__Origins__0=http://localhost:4200`.
+
+## Run with Docker Compose
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+```
+
+Compose builds Angular from the npm lockfile and starts its Nginx container as the `web` service. Open `http://localhost:4200/login`. No host-side npm process is needed. Nginx forwards `/business-api/` and `/identity-api/` to the `api` and `identity-api` services on port 8080. With `--wait`, Compose waits for `web` to serve the SPA and reach both API health endpoints through Nginx.
+
+The business and Identity APIs are also available directly at `http://localhost:5101` and `http://localhost:5102`. Both use `postgres:5432` inside the Compose network and share the JWT settings from `.env`. Compose defaults to Development so Swagger is available. Set `ASPNETCORE_ENVIRONMENT` to override it. All published ports bind to localhost. Before the first login, apply the pending migrations and provision the demo account using the procedures below.
+
+For the connection string assembled by Compose, avoid semicolons in database values or use a suitably escaped Npgsql connection string configuration.
+
+## Run applications on the host
+
+Start only the database with `docker compose up -d postgres`, then use separate terminals for the following commands:
+
+```sh
+dotnet restore SuperApp.sln
+dotnet build SuperApp.sln
+dotnet test SuperApp.sln
+dotnet run --project src/Presentation/SuperApp.WebApi --launch-profile http
+dotnet run --project src/Presentation/SuperApp.IdentityApi --launch-profile http
+cd src/Presentation/SuperApp.Web
+npm ci
+npm start
+```
+
+Run long-lived commands in separate terminals. The business API is at `http://localhost:5101` with Swagger at `http://localhost:5101/swagger`. The Identity API is at `http://localhost:5102` with Swagger at `http://localhost:5102/swagger`. Each exposes `/health`. Open the frontend at `http://localhost:4200`. The Angular development proxy forwards `/business-api/` and `/identity-api/` to the corresponding loopback hosts, removing the prefix. The browser uses the same origin for the SPA and its API calls, so this setup requires no CORS changes. Use the existing explicit origin configuration for separate cross-origin clients. The local APIs listen over HTTP. The example `POST /api/examples/calculate-percentage` accepts `{"value":200,"percentage":25}` and returns `{"amount":50}` in Development only.
+
+## Frontend Login Instructions
+
+This account is public and intended only for local development and demonstrations. Never use these credentials in production.
+
+1. Start PostgreSQL, apply `database/migrations/004_create_users.sql`, apply `database/seeds/001_create_demo_user.sql`, and start IdentityApi and WebApi as described above.
+2. Start Angular with `cd src/Presentation/SuperApp.Web && npm ci && npm start`, then open `http://localhost:4200/login`.
+3. Enter Email: `demo@superapp.example` and Password: `SuperApp@2026!`.
+4. Click **Sign in**. Verify navigation to the authenticated dashboard.
+5. Use **Logout** to end the local session. A full page reload also requires login again because the access token is held only in memory.
+
+With Docker Compose, start the stack using `docker compose up -d --build --wait`, run the migration and seed commands below, and use the same URL and login steps. The password is documented only for this public demo account and is not embedded in Angular source or configuration.
+
+## Operations and limitations
+
+Built-in logging is configured in each API's appsettings files and can be overridden with environment variables, e.g. `Logging__LogLevel__Default`. Request completion logs contain a route template, status, elapsed time and trace identifier, but no bodies, query strings or authorization data. Handled errors return `application/problem+json` with a trace identifier and generic unexpected-error details. Request cancellation is propagated.
+
+Migrations run manually. The health checks indicate API process health, not database readiness. The containerized frontend uses Nginx to route its API paths to the Compose services. Docker/Testcontainers requires a working Docker daemon. Future migration scripts must be reviewed and executed through a separately chosen deployment process.
+
+## Database migrations
+
+On a fresh local Compose database, apply the user migration before provisioning the demo account. Inspect the schema first on an existing database.
+
+```sh
+docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/004_create_users.sql
+```
+
+## User persistence
+
+The User domain holds a generated UUID, a trimmed name of up to 200 characters, a normalized email of up to 254 characters, a previously generated password hash, and an activation flag that defaults to true. Email is trimmed and lowercased using invariant rules for both creation and lookup. Reconstitution preserves stored values, including activation and the exact hash.
+
+PostgreSQL stores these fields as `id UUID`, `name VARCHAR(200)`, `email VARCHAR(254)`, `password_hash TEXT`, and `active BOOLEAN`. The scoped repository inserts through the existing Npgsql data source and reads by normalized email. The database's `uq_users_email` constraint allows only one insert when concurrent writes use the same normalized email. The application exception for a duplicate contains no submitted values.
+
+Treat password hashes as sensitive. Keep them out of logs, diagnostics and API responses. Public registration remains out of scope.
+
+## Backend authentication
+
+After applying migrations, provision the demonstration account **only in an isolated local development database**. The password is publicly known. The seed stores its generated hash and preserves existing accounts with the same email.
+
+```sh
+docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/seeds/001_create_demo_user.sql
+```
+
+The demonstration credentials are `demo@superapp.example` and `SuperApp@2026!`. Sign in through the Identity API or the frontend. The login response returns an access token, token type and expiry with `Cache-Control: no-store`. Invalid credentials and inactive or missing accounts return the same 401.
+
+The Web API validates JWTs and applies an authentication fallback policy to new endpoints. Health and the development percentage example are anonymous. The hosts share a symmetric key and tokens remain valid until expiry. Login rate limiting and public registration are not implemented.
+
+## Angular authentication
+
+`/login` is public and `/dashboard` is private. The root and unknown paths lead to the dashboard for an active session or to sign-in otherwise. The frontend keeps the access token in memory, so a full reload requires a new login. An expired session returns to sign-in even when idle. Sign-out clears the local session. An issued JWT remains usable until server-side expiration.
+
+The interceptor has no protected business routes configured in this template. When adding one, update `core/config/api-config.ts` and its tests so tokens are sent only to the intended endpoints.
+
+## Tests
+
+Run `dotnet test SuperApp.sln` from the repository root. Integration tests use Docker and disposable PostgreSQL containers. From `src/Presentation/SuperApp.Web`, run `npm ci`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless` with Chrome installed.
+
+## License
+
+This project is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See [LICENSE](LICENSE) for the full text.

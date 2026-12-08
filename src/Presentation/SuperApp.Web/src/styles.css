@@ -1,0 +1,17 @@
+@import '@angular/material/prebuilt-themes/azure-blue.css';
+
+:root {
+  color-scheme: light;
+  --navy: #10213b;
+  --ink: #172842;
+  --muted: #475770;
+  --border: #d9e2ee;
+  --surface: #fff;
+  --canvas: #f3f6fa;
+  --accent: #1858ae;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; color: var(--ink); background: var(--canvas); }
+:focus-visible { outline: 3px solid #337fe0; outline-offset: 3px; }
+h1, h2, p { margin-block: 0; }
