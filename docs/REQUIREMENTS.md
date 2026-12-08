@@ -1,0 +1,2 @@
+# Requirements
+Profile CRUD, PDF extraction and correction, search profiles, authorized Greenhouse discovery, LinkedIn alert import, normalization, deduplication, deterministic filters, structured AI fit, dismiss matches, tailored resume and cover letter, suggested answers, approval, manual submission tracking, dashboard and daily jobs. Ownership, pagination, bounded calls, cancellation, idempotency, redacted logs, deletion and reproducible tests. Unknown metadata remains reviewable.
