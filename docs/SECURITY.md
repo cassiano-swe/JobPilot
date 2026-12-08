@@ -1,0 +1,2 @@
+# Security
+Enforce authenticated ownership in SQL; no client-supplied owner. Secrets outside git, no CV/token logs. Bound PDF size/parsing; restrict provider hosts, no arbitrary URL fetch. External text is untrusted prompt data; validate structured output, no model tools or fabricated qualifications. Consent before AI transmission; minimize data and support deletion. Before public release: rate limits, HTTPS, readiness, backup/restore, LGPD review. Demo seed local only.

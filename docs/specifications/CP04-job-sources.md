@@ -1,0 +1,10 @@
+# CP04 — job-sources
+Dependencies: see BACKLOG.md.
+## Scope and HTTP contract
+IJobProvider, Greenhouse configured boards; POST /api/job-discovery/run, GET /api/jobs; normalize and upsert source/external ID.
+## Implementation
+Inspect template; use explicit controller DTOs, direct handlers, validation and parameterized Npgsql repositories as applicable. Define exact fields from DOMAIN_MODEL.md in implementation plan. Add immutable SQL migrations with FK/unique constraints where needed; test disposable PostgreSQL. Propagate cancellation, enforce ownership and safe ProblemDetails.
+## Acceptance
+Mock success, 429/5xx, cancellation, repeat import, no scraping.
+## Delivery
+Add applicable unit/integration tests; follow ACCEPTANCE_CRITERIA.md; record evidence and blockers in PROGRESS.md; open PR and stop for approval.
