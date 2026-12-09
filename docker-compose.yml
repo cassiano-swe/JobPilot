@@ -20,7 +20,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.api
       args:
-        API_PROJECT: SuperApp.WebApi
+        API_PROJECT: JobPilot.WebApi
     environment: &api-environment
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ASPNETCORE_URLS: http://+:8080
@@ -41,7 +41,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.api
       args:
-        API_PROJECT: SuperApp.IdentityApi
+        API_PROJECT: JobPilot.IdentityApi
     environment: *api-environment
     ports:
       - "127.0.0.1:5102:8080"

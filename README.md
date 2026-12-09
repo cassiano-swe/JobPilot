@@ -1,12 +1,12 @@
-# SuperApp
+# JobPilot
 
-SuperApp is a template with a .NET backend, an Angular frontend, PostgreSQL, JWT authentication and Docker Compose. A temporary percentage example demonstrates the API architecture.
+JobPilot is a template with a .NET backend, an Angular frontend, PostgreSQL, JWT authentication and Docker Compose.
 
 See the [architecture](docs/architecture.md), [development guide](docs/development-guide.md), and [testing strategy](docs/testing-strategy.md).
 
 ## Layout
 
-`src/SuperApp.Domain` and `src/SuperApp.Application` contain the inner layers; `src/Infrastructure` provides technical adapters; `src/Presentation` contains both APIs and Angular. `tests/Unit` and `tests/Integration` separate test boundaries. `database` reserves migration and seed directories.
+`src/JobPilot.Domain` and `src/JobPilot.Application` contain the inner layers; `src/Infrastructure` provides technical adapters; `src/Presentation` contains both APIs and Angular. `tests/Unit` and `tests/Integration` separate test boundaries. `database` reserves migration and seed directories.
 
 ## Prerequisites and configuration
 
@@ -17,7 +17,7 @@ export Jwt__Issuer='local-issuer'
 export Jwt__Audience='local-audience'
 export Jwt__SigningKey="$(openssl rand -base64 32)"
 export Jwt__AccessTokenLifetimeSeconds=1800
-export ConnectionStrings__Postgres='Host=localhost;Port=5432;Database=superapp;Username=superapp;Password=<your-local-password>'
+export ConnectionStrings__Postgres='Host=localhost;Port=5432;Database=jobpilot;Username=jobpilot;Password=<your-local-password>'
 ```
 
 Both APIs require the same issuer, audience and key at startup, including in Development. Replace any older plain-text key in both hosts together. For Compose, assign the output of `openssl rand -base64 32` to `JWT_SIGNING_KEY` in the ignored `.env` file. Never commit a real key. Explicit local CORS origins can be configured with `Cors__Origins__0=http://localhost:4200`.
@@ -40,24 +40,24 @@ For the connection string assembled by Compose, avoid semicolons in database val
 Start only the database with `docker compose up -d postgres`, then use separate terminals for the following commands:
 
 ```sh
-dotnet restore SuperApp.sln
-dotnet build SuperApp.sln
-dotnet test SuperApp.sln
-dotnet run --project src/Presentation/SuperApp.WebApi --launch-profile http
-dotnet run --project src/Presentation/SuperApp.IdentityApi --launch-profile http
-cd src/Presentation/SuperApp.Web
+dotnet restore JobPilot.sln
+dotnet build JobPilot.sln
+dotnet test JobPilot.sln
+dotnet run --project src/Presentation/JobPilot.WebApi --launch-profile http
+dotnet run --project src/Presentation/JobPilot.IdentityApi --launch-profile http
+cd src/Presentation/JobPilot.Web
 npm ci
 npm start
 ```
 
-Run long-lived commands in separate terminals. The business API is at `http://localhost:5101` with Swagger at `http://localhost:5101/swagger`. The Identity API is at `http://localhost:5102` with Swagger at `http://localhost:5102/swagger`. Each exposes `/health`. Open the frontend at `http://localhost:4200`. The Angular development proxy forwards `/business-api/` and `/identity-api/` to the corresponding loopback hosts, removing the prefix. The browser uses the same origin for the SPA and its API calls, so this setup requires no CORS changes. Use the existing explicit origin configuration for separate cross-origin clients. The local APIs listen over HTTP. The example `POST /api/examples/calculate-percentage` accepts `{"value":200,"percentage":25}` and returns `{"amount":50}` in Development only.
+Run long-lived commands in separate terminals. The business API is at `http://localhost:5101` with Swagger at `http://localhost:5101/swagger`. The Identity API is at `http://localhost:5102` with Swagger at `http://localhost:5102/swagger`. Each exposes `/health`. Open the frontend at `http://localhost:4200`. The Angular development proxy forwards `/business-api/` and `/identity-api/` to the corresponding loopback hosts, removing the prefix. The browser uses the same origin for the SPA and its API calls, so this setup requires no CORS changes. Use the existing explicit origin configuration for separate cross-origin clients. The local APIs listen over HTTP.
 
 ## Frontend Login Instructions
 
 This account is public and intended only for local development and demonstrations. Never use these credentials in production.
 
 1. Start PostgreSQL, apply `database/migrations/004_create_users.sql`, apply `database/seeds/001_create_demo_user.sql`, and start IdentityApi and WebApi as described above.
-2. Start Angular with `cd src/Presentation/SuperApp.Web && npm ci && npm start`, then open `http://localhost:4200/login`.
+2. Start Angular with `cd src/Presentation/JobPilot.Web && npm ci && npm start`, then open `http://localhost:4200/login`.
 3. Enter Email: `demo@superapp.example` and Password: `SuperApp@2026!`.
 4. Click **Sign in**. Verify navigation to the authenticated dashboard.
 5. Use **Logout** to end the local session. A full page reload also requires login again because the access token is held only in memory.
@@ -96,7 +96,7 @@ docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_
 
 The demonstration credentials are `demo@superapp.example` and `SuperApp@2026!`. Sign in through the Identity API or the frontend. The login response returns an access token, token type and expiry with `Cache-Control: no-store`. Invalid credentials and inactive or missing accounts return the same 401.
 
-The Web API validates JWTs and applies an authentication fallback policy to new endpoints. Health and the development percentage example are anonymous. The hosts share a symmetric key and tokens remain valid until expiry. Login rate limiting and public registration are not implemented.
+The Web API validates JWTs and applies an authentication fallback policy to new endpoints. Health is anonymous. The hosts share a symmetric key and tokens remain valid until expiry. Login rate limiting and public registration are not implemented.
 
 ## Angular authentication
 
@@ -106,7 +106,7 @@ The interceptor has no protected business routes configured in this template. Wh
 
 ## Tests
 
-Run `dotnet test SuperApp.sln` from the repository root. Integration tests use Docker and disposable PostgreSQL containers. From `src/Presentation/SuperApp.Web`, run `npm ci`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless` with Chrome installed.
+Run `dotnet test JobPilot.sln` from the repository root. Integration tests use Docker and disposable PostgreSQL containers. From `src/Presentation/JobPilot.Web`, run `npm ci`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless` with Chrome installed.
 
 ## License
 

@@ -1,8 +1,8 @@
 # JobPilot backlog
-All checkpoints pending. Execute in dependency order, with owner-reviewed PRs.
+CP00 is in review; subsequent checkpoints are pending. Execute in dependency order, with owner-reviewed PRs.
 | ID | Scope | Dependencies |
 |---|---|---|
-| CP00 | Template bootstrap | None |
+| CP00 | Template bootstrap — in review | None |
 | CP01 | Candidate profile | CP00 |
 | CP02 | Resume management | CP01 |
 | CP03 | Search profiles | CP01 |

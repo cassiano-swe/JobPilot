@@ -38,15 +38,7 @@ graph LR
   Logging --> Exceptions --> Routing --> CORS --> Authentication --> Authorization --> Endpoints
 ```
 
-The APIs use HTTP; TLS termination is intended to be configured in Nginx later. Forwarded headers and trusted proxy settings will need to be configured when that proxy is introduced. Request logging wraps exception handling so it observes the resulting status. It uses structured logs, a trace scope and route templates rather than query strings or request bodies. Exception middleware converts the example's FluentValidation failure to 400 and unexpected exceptions to safe 500 ProblemDetails; it propagates client cancellation and exceptions after a response starts. Authentication and authorization handle their own failures. ProblemDetails includes a trace identifier shared with logs. MVC model binding and application validation use traceable ValidationProblemDetails.
-
-```mermaid
-graph LR
-  HTTP --> ExampleController --> CalculatePercentageHandler --> PercentageRule
-  PercentageRule --> CalculatePercentageHandler --> ExampleController --> Response
-```
-
-The example is temporary and has no database dependency. See the development guide for removal.
+The APIs use HTTP; TLS termination is intended to be configured in Nginx later. Forwarded headers and trusted proxy settings will need to be configured when that proxy is introduced. Request logging wraps exception handling so it observes the resulting status. It uses structured logs, a trace scope and route templates rather than query strings or request bodies. Exception middleware converts FluentValidation failures to 400 and unexpected exceptions to safe 500 ProblemDetails; it propagates client cancellation and exceptions after a response starts. Authentication and authorization handle their own failures. ProblemDetails includes a trace identifier shared with logs. MVC model binding and application validation use traceable ValidationProblemDetails.
 
 User is an independent Domain entity with identity, name, normalized email, password hash and activation state. The scoped Npgsql repository implements the Application persistence interface using the existing data source. It inserts all five fields and reads by normalized email, including inactive users. PostgreSQL enforces unique email across concurrent inserts. Infrastructure translates only the named email conflict to the Application duplicate-user exception and keeps raw database diagnostics out of User persistence errors. The hash belongs to this internal boundary.
 
