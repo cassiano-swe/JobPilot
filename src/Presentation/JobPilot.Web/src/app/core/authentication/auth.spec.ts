@@ -127,6 +127,18 @@ describe('Authentication', () => {
     }
   });
 
+  it('matches only the candidate profile business route', () => {
+    const token = establish();
+    client.get('/business-api/api/candidate-profile').subscribe();
+    const request = http.expectOne('/business-api/api/candidate-profile');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer ' + token);
+    request.flush(null);
+    expect(config.isProtectedBusinessUrl('/business-api/api/candidate-profile')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/candidate-profile?x=1')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/candidate-profile-other')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/candidate-profile')).toBeFalse();
+  });
+
   it('omits credentials on an expired session before its timer runs', () => {
     spyOn(config, 'isProtectedBusinessUrl').and.returnValue(true);
     establish();

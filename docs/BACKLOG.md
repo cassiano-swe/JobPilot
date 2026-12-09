@@ -1,9 +1,9 @@
 # JobPilot backlog
-CP00 is in review; subsequent checkpoints are pending. Execute in dependency order, with owner-reviewed PRs.
+CP00 is merged; CP01 is in review and subsequent checkpoints are pending. Execute in dependency order, with owner-reviewed PRs.
 | ID | Scope | Dependencies |
 |---|---|---|
-| CP00 | Template bootstrap — in review | None |
-| CP01 | Candidate profile | CP00 |
+| CP00 | Template bootstrap — merged | None |
+| CP01 | Candidate profile — in review | CP00 |
 | CP02 | Resume management | CP01 |
 | CP03 | Search profiles | CP01 |
 | CP04 | Greenhouse discovery | CP03 |

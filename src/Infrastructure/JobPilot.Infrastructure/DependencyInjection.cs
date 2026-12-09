@@ -1,4 +1,5 @@
 using JobPilot.Application.Abstractions.Persistence;
+using JobPilot.Application.UseCases.CandidateProfiles;
 using JobPilot.Infrastructure.Persistence.Repositories;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,9 @@ public static class DependencyInjection
         services.AddSingleton(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Postgres")
             ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured.")));
         services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<ICandidateProfileRepository, CandidateProfileRepository>();
+        services.AddScoped<CandidateProfileValidator>();
+        services.AddScoped<CandidateProfileHandler>();
         return services;
     }
 }

@@ -76,6 +76,7 @@ On a fresh local Compose database, apply the user migration before provisioning 
 
 ```sh
 docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/004_create_users.sql
+docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/005_create_candidate_profiles.sql
 ```
 
 ## User persistence
@@ -111,3 +112,7 @@ Run `dotnet test JobPilot.sln` from the repository root. Integration tests use D
 ## License
 
 This project is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See [LICENSE](LICENSE) for the full text.
+
+## Candidate profile API
+
+Authenticated `GET`, `POST`, `PUT`, and `DELETE` requests to `/api/candidate-profile` operate on the JWT owner’s profile. POST and PUT accept `fullName` (required, at most 200 characters), and optional `headline` and `location` (at most 200 each) and `summary` (at most 4000). PUT replaces all fields; omitted optional fields become null. POST returns 201 or 409 for an existing profile; GET, PUT and DELETE return 404 if absent. Apply migration 005 before using the endpoint.
