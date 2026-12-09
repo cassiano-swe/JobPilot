@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../JobPilot.Domain/JobPilot.Domain.csproj"/><PackageReference Include="FluentValidation"/></ItemGroup></Project>
