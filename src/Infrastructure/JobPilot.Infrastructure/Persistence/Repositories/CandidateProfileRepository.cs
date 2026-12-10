@@ -8,11 +8,11 @@ public sealed class CandidateProfileRepository(NpgsqlDataSource source) : ICandi
 {
     private const string Columns = "id, full_name, headline, location, summary, created_at, updated_at";
     public Task<CandidateProfile?> GetAsync(Guid owner, CancellationToken cancellationToken) =>
-        QueryAsync($"SELECT {Columns} FROM candidate_profiles WHERE user_id = @owner", owner, null, cancellationToken);
+        QueryAsync($"SELECT {Columns} FROM candidate_profiles WHERE user_id = @owner AND deleted_at IS NULL", owner, null, cancellationToken);
     public Task<CandidateProfile?> CreateAsync(Guid owner, CandidateProfileInput input, CancellationToken cancellationToken) =>
-        QueryAsync($"INSERT INTO candidate_profiles (id, user_id, full_name, headline, location, summary, created_at, updated_at) VALUES (@id, @owner, @name, @headline, @location, @summary, now(), now()) ON CONFLICT ON CONSTRAINT uq_candidate_profiles_user_id DO NOTHING RETURNING {Columns}", owner, input, cancellationToken);
+        QueryAsync($"INSERT INTO candidate_profiles (id, user_id, full_name, headline, location, summary, created_at, updated_at) VALUES (@id, @owner, @name, @headline, @location, @summary, now(), now()) ON CONFLICT (user_id) WHERE deleted_at IS NULL DO NOTHING RETURNING {Columns}", owner, input, cancellationToken);
     public Task<CandidateProfile?> UpdateAsync(Guid owner, CandidateProfileInput input, CancellationToken cancellationToken) =>
-        QueryAsync($"UPDATE candidate_profiles SET full_name = @name, headline = @headline, location = @location, summary = @summary, updated_at = now() WHERE user_id = @owner RETURNING {Columns}", owner, input, cancellationToken);
+        QueryAsync($"UPDATE candidate_profiles SET full_name = @name, headline = @headline, location = @location, summary = @summary, updated_at = now() WHERE user_id = @owner AND deleted_at IS NULL RETURNING {Columns}", owner, input, cancellationToken);
 
     private async Task<CandidateProfile?> QueryAsync(string sql, Guid owner, CandidateProfileInput? input, CancellationToken ct)
     {
@@ -32,7 +32,7 @@ public sealed class CandidateProfileRepository(NpgsqlDataSource source) : ICandi
     }
     public async Task<bool> DeleteAsync(Guid owner, CancellationToken cancellationToken)
     {
-        await using var command = source.CreateCommand("DELETE FROM candidate_profiles WHERE user_id = @owner");
+        await using var command = source.CreateCommand("UPDATE candidate_profiles SET deleted_at = now(), updated_at = now() WHERE user_id = @owner AND deleted_at IS NULL");
         command.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }

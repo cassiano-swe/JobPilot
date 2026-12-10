@@ -25,7 +25,7 @@ Does not block development; blocks commercial distribution by project policy.
 Review inherited GPL-3.0-only, rights to contributions and dependency licenses; obtain legal advice if needed. Record approved decision in docs/DECISIONS.md and update LICENSE and notices only after explicit owner approval. Agents must not change licensing autonomously.
 
 ## TECH-001 — Global soft delete policy and retrofit
-Priority: High. Status: Pending. Execute before CP01-R01, CP02 and CP03.
+Priority: High. Status: Prepared for review on `feature/tech-001-global-soft-delete`. Owner merge required before CP01-R01, CP02 and CP03.
 Follow docs/specifications/TECH-001-global-soft-delete.md. Retrofit existing business deletion paths, enforce active-only access, preserve history and uniqueness, add migrations and tests, and establish durable project-wide rules. Owner-reviewed PR required.
 
 ## CP01-R01 — Candidate Profile Quality Improvement
