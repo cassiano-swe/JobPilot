@@ -10,6 +10,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton(service => JwtSettings.Load(service.GetRequiredService<IConfiguration>()));
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
+builder.Services.Configure<ApiBehaviorOptions>(options => options.InvalidModelStateResponseFactory = context =>
+{
+    var problem = new ValidationProblemDetails(context.ModelState) { Status = 400, Title = "Validation failed", Instance = context.HttpContext.Request.Path };
+    problem.Extensions["errorCode"] = "VALIDATION_ERROR";
+    problem.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+    return new BadRequestObjectResult(problem) { ContentTypes = { "application/problem+json" } };
+});
 builder.Services.AddHealthChecks();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => { var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? []; if (origins.Length > 0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod(); }));

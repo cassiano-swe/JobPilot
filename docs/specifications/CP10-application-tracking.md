@@ -11,3 +11,5 @@ Add applicable unit/integration tests; follow ACCEPTANCE_CRITERIA.md; record evi
 
 ## Business deletion policy
 Apply the project soft-delete rules in AGENTS.md and architecture.md: active-only access, database-enforced active uniqueness, explicit relationship semantics, and migration, ownership and concurrency tests.
+
+Apply the TECH-002 identity/version contract to mutable business entities: atomic owner-scoped versioned writes, decimal-string HTTP versions, safe conflict classification and concurrency tests.

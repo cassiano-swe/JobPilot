@@ -38,5 +38,17 @@ Branch: `feature/tech-001-global-soft-delete`; merged (PR #6).
 
 Independent static review of PR #6 confirmed successful GitHub CI; no independent local execution. Follow-up: deterministic concurrency tests and stronger database invariants in TECH-002/CP01-R01. npm audit findings remain open for separate investigation.
 
+## TECH-002 — Optimistic concurrency
+
+Branch: `feature/tech-002-optimistic-concurrency`; status: awaiting owner review and merge.
+
+- Migration 007 adds positive BIGINT profile versions, including retained history. Writes lock the active owner/id row, validate its expected version, and perform a conditional atomic increment; old identities cannot modify replacements. HTTP versions are decimal strings. Central middleware maps concurrency conflicts; API validation, not-found and duplicate errors are traceable and distinct.
+- `dotnet test JobPilot.sln -m:1` passed 68 tests, including 22 PostgreSQL integration tests. An earlier run exposed a migration test using the current repository before migration 007; fixed by querying the 006 schema directly and reran successfully. Tests cover simultaneous same-version updates and update/delete; both outcomes are also tested in controlled sequential order, but lock scheduling is not explicitly synchronized. Cancellation is tested with a pre-cancelled token, not an in-flight query.
+- `npm ci`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless` passed (18 tests). npm reports 20 audit findings (18 moderate, one high, one critical), unchanged from TECH-001.
+- Isolated Compose build and `up -d --build --wait` passed, with all services healthy. Fresh migrations 004–007 were applied successfully; the isolated stack remains running on separate localhost ports.
+- Implementer self-review covered ownership, parameterized SQL, lock classification, cancellation, ProblemDetails, migration immutability and Clean Architecture; no independent review was available. Existing shared profile handler remains scheduled for CP01-R01. No new Domain or Application framework dependency was introduced.
+- Reusable candidates for TEMPLATE-001: identity/version conditional writes, transaction-locked classification, decimal-string HTTP versions, safe centralized conflict mapping, and concurrency/migration test patterns. Exclude Candidate Profile rules, data and integrations; do not change SuperApp without separate authorization.
+- Follow-up: added update/delete tests for both lock orders, observing the PostgreSQL blocking relationship before committing the first transaction. The first write is issued directly in the test transaction; the competing write exercises the repository. `dotnet test tests/Integration/JobPilot.IntegrationTests/JobPilot.IntegrationTests.csproj -m:1 --filter FullyQualifiedName~CandidateProfileConcurrencyTests` passed all 6 cases outside the sandbox; the sandboxed attempt could not open the test runner socket. The observed lock-wait technique is a reusable testing candidate; profile-specific behavior remains excluded from SuperApp.
+
 ## Next planned work
-TECH-002 optimistic concurrency, CP01-R01 quality, TEMPLATE-001 reusable SuperApp patterns. No implementation or tests performed by this documentation change.
+After owner merge: CP01-R01 quality, then TEMPLATE-001 reusable SuperApp patterns. LEGAL-001 remains pending.

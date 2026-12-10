@@ -1,4 +1,5 @@
 using FluentValidation;
+using JobPilot.Application.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 
 namespace JobPilot.WebApi.Middleware;
@@ -15,6 +16,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             var validation = exception as ValidationException;
             var (status, type, title, detail) = exception switch
             {
+                OptimisticConcurrencyException => (StatusCodes.Status409Conflict, "about:blank", "Concurrency conflict", "The resource has been modified by another operation. Refresh the resource and try again."),
                 ValidationException => (StatusCodes.Status400BadRequest, "about:blank", "Validation failed", ""),
                 _ => (StatusCodes.Status500InternalServerError, "about:blank", "An unexpected error occurred", "An unexpected error occurred.")
             };
@@ -28,6 +30,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             problem.Detail = validation is null ? detail : string.Join(" ", validation.Errors.Select(error => error.ErrorMessage).Distinct());
             problem.Type = type; problem.Status = status; problem.Instance = context.Request.Path;
             problem.Extensions["traceId"] = context.TraceIdentifier;
+            if (validation is not null) problem.Extensions["errorCode"] = "VALIDATION_ERROR";
+            if (exception is OptimisticConcurrencyException) problem.Extensions["errorCode"] = "CONCURRENCY_CONFLICT";
             context.Response.Clear();
             context.Response.StatusCode = status;
             if (problem is ValidationProblemDetails validationProblem)
