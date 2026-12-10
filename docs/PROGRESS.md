@@ -2,7 +2,7 @@
 
 ## CP00 — Project Bootstrap
 
-Branch: `feature/cp00-project-bootstrap`; PR: #2. Status: in review; owner merge required before CP01.
+Branch: `feature/cp00-project-bootstrap`; PR: #2. Status: merged (PR #2).
 
 - Renamed the solution, projects, namespaces, frontend and configuration to JobPilot; removed the percentage example. The existing demo account credentials remain intentionally unchanged for compatibility. LICENSE and the existing user migration remain unchanged.
 - Added the correctly named `.env.example` and a GitHub Actions workflow. Branch protection is an owner-controlled repository setting and has not been changed.
@@ -28,10 +28,15 @@ Branch: `feature/cp01-candidate-profile`; merged in main as PR #3.
 
 ## TECH-001 — Global soft delete
 
-Branch: `feature/tech-001-global-soft-delete`; prepared for owner review and merge.
+Branch: `feature/tech-001-global-soft-delete`; merged (PR #6).
 
 - Migration 006 retains profile history, enforces one active profile per owner, and restricts physical user deletion. Profile reads, updates and deletes are owner-scoped and active-only; recreation creates a new identity. User authentication has no deletion path and retains its existing activation and email semantics. The table and relationship audit and concurrency outcomes are recorded in architecture.md.
 - `dotnet test JobPilot.sln -m:1` passed 63 tests including 17 disposable PostgreSQL integration tests. `dotnet build JobPilot.sln --no-restore -m:1` passed with zero warnings and errors after fixing an analyzer warning. Migration upgrade and fresh installation, retained history, ownership, duplicate creation and restrictive FK are covered. The concurrent update/delete test checks the invariant but does not force a particular lock ordering; cancellation is propagated but not newly tested.
 - `npm ci`, `npm run build` and `npm test -- --watch=false --browsers=ChromeHeadless` passed (18 tests). npm reported 20 audit findings (18 moderate, one high and one critical); no dependency upgrades were made.
 - Implementer self-review checked parameterized SQL, ownership, active predicates, cancellation, FK and unique index, API contracts and immutable migration. Existing multi-type candidate-profile application code and shared handler predate this change and are scheduled for CP01-R01; no new C# types were added to that file. Independent review was not available.
 - Isolated Compose `up -d --build --wait` and `ps` passed: APIs running, PostgreSQL and web healthy. Applied migrations 004, 005 and 006 successfully to its fresh database; the isolated stack remains running. Initial sandboxed Compose attempt was denied Docker socket access; the authorized retry passed.
+
+Independent static review of PR #6 confirmed successful GitHub CI; no independent local execution. Follow-up: deterministic concurrency tests and stronger database invariants in TECH-002/CP01-R01. npm audit findings remain open for separate investigation.
+
+## Next planned work
+TECH-002 optimistic concurrency, CP01-R01 quality, TEMPLATE-001 reusable SuperApp patterns. No implementation or tests performed by this documentation change.

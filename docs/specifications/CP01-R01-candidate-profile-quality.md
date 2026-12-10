@@ -1,7 +1,7 @@
 # CP01-R01 — Candidate Profile Quality Improvement
-Status: pending. Dependencies: CP01 and TECH-001. Blocks CP02 and CP03. Backend only; Angular feature components remain CP11.
+Status: pending. Dependencies: TECH-002. Blocks CP02 and CP03. Backend only; Angular feature components remain CP11.
 ## Objective
-Make Candidate Profile the reference implementation for subsequent use cases, preserving existing HTTP contracts and soft-delete policy. Read architecture.md, development-guide.md, testing-strategy.md and AGENTS.md.
+Make Candidate Profile the reference implementation for subsequent use cases, preserving TECH-002 HTTP contracts, optimistic concurrency and soft-delete policy. Read architecture.md, development-guide.md, testing-strategy.md and AGENTS.md.
 ## Required corrections
 - Separate Create/Get/Update/DeleteCandidateProfile into focused use-case folders with direct handlers and meaningful input/output/validator types. One primary type per file; avoid empty wrappers, generic CRUD frameworks, MediatR and unnecessary abstractions.
 - Move ICandidateProfileRepository to Application/Abstractions/Persistence (or the established equivalent after inspecting the template). Evaluate CandidateProfile as a Domain entity versus a read model; document rationale and enforce invariants at appropriate boundaries. Domain must not depend on Application or Infrastructure.
@@ -12,3 +12,6 @@ Make Candidate Profile the reference implementation for subsequent use cases, pr
 Add focused unit tests for validators and handlers: valid/invalid/boundary inputs, repository delegation, cancellation propagation, missing/duplicate outcomes. Separate integration scenarios with isolated state: anonymous access, owner CRUD, cross-owner isolation, invalid fields, concurrent create (exactly one active row), repeated soft delete, retained row, active-only reads/updates, recreation after deletion and migration upgrade. Test cancellation deterministically where practical; document limitations rather than flaky timing tests. Preserve existing regressions.
 ## Acceptance and review
 Run applicable solution restore/build/test and Angular regression checks; verify isolated Compose and migrations. Report actual commands, counts, failures and limitations. Review independently if available; otherwise disclose self-review. No unresolved high-severity findings in scoped code. Record existing npm audit findings separately; do not silently upgrade unrelated dependencies. Update architecture/development guide and AGENTS.md with reference use-case conventions, link this implementation, and update progress/backlog. Preserve LICENSE and LEGAL-001. Open PR and stop for owner approval.
+
+## TECH-002 regression and template readiness
+Preserve identity/version checks, atomic increments, safe 404/409 classification and centralized error mapping. Strengthen deterministic update/delete ordering, active-row counts, unauthorized history checks and cancellation tests; reuse TECH-002 tests rather than duplicating them. Record reusable technical patterns and product-specific exclusions for TEMPLATE-001. No SuperApp changes in this checkpoint.
