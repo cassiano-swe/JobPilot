@@ -44,7 +44,13 @@ public sealed class CandidateProfileTests
         const string path = "/api/candidate-profile";
         var valid = new { fullName = "Candidate", headline = "Engineer", location = "Remote", summary = "Experience" };
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path)).StatusCode);
+        var missing = await owner.GetAsync(path);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using (var missingJson = JsonDocument.Parse(await missing.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("RESOURCE_NOT_FOUND", missingJson.RootElement.GetProperty("errorCode").GetString());
+            Assert.False(string.IsNullOrEmpty(missingJson.RootElement.GetProperty("traceId").GetString()));
+        }
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, new { fullName = "  " })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, new { fullName = new string('x', 201) })).StatusCode);
         var created = await owner.PostAsJsonAsync(path, valid);
@@ -54,7 +60,13 @@ public sealed class CandidateProfileTests
         Assert.Equal("1", createdJson.RootElement.GetProperty("version").GetString());
         var update = new { id, version = "1", fullName = "Updated" };
         var delete = $"{path}?id={id}&version=1";
-        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, valid)).StatusCode);
+        var duplicate = await owner.PostAsJsonAsync(path, valid);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        using (var duplicateJson = JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("CANDIDATE_PROFILE_ALREADY_EXISTS", duplicateJson.RootElement.GetProperty("errorCode").GetString());
+            Assert.False(string.IsNullOrEmpty(duplicateJson.RootElement.GetProperty("traceId").GetString()));
+        }
         Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await other.PutAsJsonAsync(path, update)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await other.DeleteAsync(delete)).StatusCode);

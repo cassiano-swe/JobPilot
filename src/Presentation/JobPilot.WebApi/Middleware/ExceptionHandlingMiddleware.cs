@@ -16,6 +16,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             var validation = exception as ValidationException;
             var (status, type, title, detail) = exception switch
             {
+                ResourceNotFoundException => (StatusCodes.Status404NotFound, (string?)null, "Resource not found", (string?)null),
+                CandidateProfileAlreadyExistsException => (StatusCodes.Status409Conflict, (string?)null, "Candidate profile already exists", (string?)null),
                 OptimisticConcurrencyException => (StatusCodes.Status409Conflict, "about:blank", "Concurrency conflict", "The resource has been modified by another operation. Refresh the resource and try again."),
                 ValidationException => (StatusCodes.Status400BadRequest, "about:blank", "Validation failed", ""),
                 _ => (StatusCodes.Status500InternalServerError, "about:blank", "An unexpected error occurred", "An unexpected error occurred.")
@@ -31,6 +33,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             problem.Type = type; problem.Status = status; problem.Instance = context.Request.Path;
             problem.Extensions["traceId"] = context.TraceIdentifier;
             if (validation is not null) problem.Extensions["errorCode"] = "VALIDATION_ERROR";
+            if (exception is ResourceNotFoundException) problem.Extensions["errorCode"] = "RESOURCE_NOT_FOUND";
+            if (exception is CandidateProfileAlreadyExistsException) problem.Extensions["errorCode"] = "CANDIDATE_PROFILE_ALREADY_EXISTS";
             if (exception is OptimisticConcurrencyException) problem.Extensions["errorCode"] = "CONCURRENCY_CONFLICT";
             context.Response.Clear();
             context.Response.StatusCode = status;

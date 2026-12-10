@@ -1,14 +1,19 @@
 using System.Globalization;
 using FluentValidation;
 using FluentValidation.Results;
+using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.CandidateProfiles;
+using JobPilot.Application.UseCases.CandidateProfiles.Create;
+using JobPilot.Application.UseCases.CandidateProfiles.Get;
+using JobPilot.Application.UseCases.CandidateProfiles.Update;
+using JobPilot.Application.UseCases.CandidateProfiles.Delete;
 using Microsoft.AspNetCore.Mvc;
 
 namespace JobPilot.WebApi.Controllers;
 
 [ApiController]
 [Route("api/candidate-profile")]
-public sealed class CandidateProfileController(CandidateProfileHandler handler) : ControllerBase
+public sealed class CandidateProfileController(GetCandidateProfileHandler getHandler, CreateCandidateProfileHandler createHandler, UpdateCandidateProfileHandler updateHandler, DeleteCandidateProfileHandler deleteHandler) : ControllerBase
 {
     private bool TryOwner(out Guid owner) => Guid.TryParse(User.FindFirst("sub")?.Value, out owner);
     private static CandidateProfileResponse ToResponse(CandidateProfile profile) => new(profile.Id, profile.Version.ToString(CultureInfo.InvariantCulture), profile.FullName, profile.Headline, profile.Location, profile.Summary, profile.CreatedAt, profile.UpdatedAt);
@@ -22,22 +27,14 @@ public sealed class CandidateProfileController(CandidateProfileHandler handler) 
         return (parsedId, parsedVersion);
     }
 
-    private ObjectResult Error(int status, string title, string code)
-    {
-        var problem = new ProblemDetails { Status = status, Title = title, Instance = HttpContext.Request.Path };
-        problem.Extensions["errorCode"] = code;
-        problem.Extensions["traceId"] = HttpContext.TraceIdentifier;
-        return new ObjectResult(problem) { StatusCode = status, ContentTypes = { "application/problem+json" } };
-    }
-
     [HttpGet]
     [ProducesResponseType(typeof(CandidateProfileResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Get(CancellationToken ct)
     {
         if (!TryOwner(out var owner)) return Unauthorized();
-        var profile = await handler.GetAsync(owner, ct);
-        return profile is null ? Error(404, "Resource not found", "RESOURCE_NOT_FOUND") : Ok(ToResponse(profile));
+        var profile = await getHandler.HandleAsync(owner, ct);
+        return profile is null ? throw new ResourceNotFoundException() : Ok(ToResponse(profile));
     }
     [HttpPost]
     [ProducesResponseType(typeof(CandidateProfileResponse), StatusCodes.Status201Created)]
@@ -46,8 +43,8 @@ public sealed class CandidateProfileController(CandidateProfileHandler handler) 
     public async Task<IActionResult> Create(CandidateProfileRequest request, CancellationToken ct)
     {
         if (!TryOwner(out var owner)) return Unauthorized();
-        var profile = await handler.CreateAsync(owner, new(request.FullName, request.Headline, request.Location, request.Summary), ct);
-        return profile is null ? Error(409, "Candidate profile already exists", "CANDIDATE_PROFILE_ALREADY_EXISTS") : CreatedAtAction(nameof(Get), ToResponse(profile));
+        var profile = await createHandler.HandleAsync(owner, new(request.FullName, request.Headline, request.Location, request.Summary), ct);
+        return profile is null ? throw new CandidateProfileAlreadyExistsException() : CreatedAtAction(nameof(Get), ToResponse(profile));
     }
     [HttpPut]
     [ProducesResponseType(typeof(CandidateProfileResponse), StatusCodes.Status200OK)]
@@ -58,8 +55,8 @@ public sealed class CandidateProfileController(CandidateProfileHandler handler) 
     {
         if (!TryOwner(out var owner)) return Unauthorized();
         var (id, version) = Identity(request.Id, request.Version);
-        var profile = await handler.UpdateAsync(owner, id, version, new(request.FullName, request.Headline, request.Location, request.Summary), ct);
-        return profile is null ? Error(404, "Resource not found", "RESOURCE_NOT_FOUND") : Ok(ToResponse(profile));
+        var profile = await updateHandler.HandleAsync(owner, id, version, new(request.FullName, request.Headline, request.Location, request.Summary), ct);
+        return profile is null ? throw new ResourceNotFoundException() : Ok(ToResponse(profile));
     }
     [HttpDelete]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -70,6 +67,6 @@ public sealed class CandidateProfileController(CandidateProfileHandler handler) 
     {
         if (!TryOwner(out var owner)) return Unauthorized();
         var identity = Identity(id, version);
-        return await handler.DeleteAsync(owner, identity.Id, identity.Version, ct) ? NoContent() : Error(404, "Resource not found", "RESOURCE_NOT_FOUND");
+        return await deleteHandler.HandleAsync(owner, identity.Id, identity.Version, ct) ? NoContent() : throw new ResourceNotFoundException();
     }
 }

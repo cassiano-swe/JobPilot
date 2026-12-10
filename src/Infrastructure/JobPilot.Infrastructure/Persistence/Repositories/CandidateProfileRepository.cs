@@ -1,4 +1,5 @@
 using JobPilot.Application.UseCases.CandidateProfiles;
+using JobPilot.Application.Abstractions.Persistence;
 using JobPilot.Application.Exceptions;
 using Npgsql;
 using NpgsqlTypes;
@@ -9,23 +10,26 @@ public sealed class CandidateProfileRepository(NpgsqlDataSource source) : ICandi
 {
     private const string Columns = "id, version, full_name, headline, location, summary, created_at, updated_at";
 
-    public Task<CandidateProfile?> GetAsync(Guid owner, CancellationToken cancellationToken) =>
-        QueryAsync($"SELECT {Columns} FROM candidate_profiles WHERE user_id = @owner AND deleted_at IS NULL", owner, null, cancellationToken);
-
-    public Task<CandidateProfile?> CreateAsync(Guid owner, CandidateProfileInput input, CancellationToken cancellationToken) =>
-        QueryAsync($"INSERT INTO candidate_profiles (id, user_id, full_name, headline, location, summary, created_at, updated_at) VALUES (@id, @owner, @name, @headline, @location, @summary, now(), now()) ON CONFLICT (user_id) WHERE deleted_at IS NULL DO NOTHING RETURNING {Columns}", owner, input, cancellationToken);
-
-    private async Task<CandidateProfile?> QueryAsync(string sql, Guid owner, CandidateProfileInput? input, CancellationToken ct)
+    public async Task<CandidateProfile?> GetAsync(Guid owner, CancellationToken cancellationToken)
     {
-        await using var command = source.CreateCommand(sql);
+        await using var command = source.CreateCommand($"SELECT {Columns} FROM candidate_profiles WHERE user_id = @owner AND deleted_at IS NULL");
         command.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
-        if (input is not null)
-        {
-            command.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, Guid.NewGuid());
-            AddInput(command, input);
-        }
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? Read(reader) : null;
+        return await ReadSingleAsync(command, cancellationToken);
+    }
+
+    public async Task<CandidateProfile?> CreateAsync(Guid owner, CandidateProfileInput input, CancellationToken cancellationToken)
+    {
+        await using var command = source.CreateCommand($"INSERT INTO candidate_profiles (id, user_id, full_name, headline, location, summary, created_at, updated_at) VALUES (@id, @owner, @name, @headline, @location, @summary, now(), now()) ON CONFLICT (user_id) WHERE deleted_at IS NULL DO NOTHING RETURNING {Columns}");
+        command.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, Guid.NewGuid());
+        command.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
+        AddInput(command, input);
+        return await ReadSingleAsync(command, cancellationToken);
+    }
+
+    private static async Task<CandidateProfile?> ReadSingleAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    {
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
     }
 
     public Task<CandidateProfile?> UpdateAsync(Guid owner, Guid id, long version, CandidateProfileInput input, CancellationToken cancellationToken) =>

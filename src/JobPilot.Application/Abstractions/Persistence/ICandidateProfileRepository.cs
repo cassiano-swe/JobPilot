@@ -1,4 +1,6 @@
-namespace JobPilot.Application.UseCases.CandidateProfiles;
+using JobPilot.Application.UseCases.CandidateProfiles;
+
+namespace JobPilot.Application.Abstractions.Persistence;
 
 public interface ICandidateProfileRepository
 {

@@ -75,8 +75,10 @@ public sealed class CandidateProfileSoftDeleteTests
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => repository.CreateAsync(TestJwt.UserId, input, default)));
         var created = Assert.Single(results, x => x is not null);
         Assert.NotEqual(old.Id, created!.Id);
-        await using var count = source.CreateCommand("SELECT count(*) FROM candidate_profiles");
-        Assert.Equal(2L, await count.ExecuteScalarAsync());
+        await using var count = source.CreateCommand("SELECT count(*) FROM candidate_profiles WHERE deleted_at IS NULL");
+        Assert.Equal(1L, await count.ExecuteScalarAsync());
+        Assert.Null(await repository.UpdateAsync(Guid.NewGuid(), old.Id, old.Version, input, default));
+        Assert.False(await repository.DeleteAsync(Guid.NewGuid(), old.Id, old.Version, default));
     }
 
     [Fact]

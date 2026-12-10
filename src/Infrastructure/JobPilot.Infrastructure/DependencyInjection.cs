@@ -1,5 +1,9 @@
 using JobPilot.Application.Abstractions.Persistence;
 using JobPilot.Application.UseCases.CandidateProfiles;
+using JobPilot.Application.UseCases.CandidateProfiles.Create;
+using JobPilot.Application.UseCases.CandidateProfiles.Get;
+using JobPilot.Application.UseCases.CandidateProfiles.Update;
+using JobPilot.Application.UseCases.CandidateProfiles.Delete;
 using JobPilot.Infrastructure.Persistence.Repositories;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +20,10 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICandidateProfileRepository, CandidateProfileRepository>();
         services.AddScoped<CandidateProfileValidator>();
-        services.AddScoped<CandidateProfileHandler>();
+        services.AddScoped<CreateCandidateProfileHandler>();
+        services.AddScoped<GetCandidateProfileHandler>();
+        services.AddScoped<UpdateCandidateProfileHandler>();
+        services.AddScoped<DeleteCandidateProfileHandler>();
         return services;
     }
 }
