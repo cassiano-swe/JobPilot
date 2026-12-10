@@ -4,3 +4,5 @@ UUID keys, UTC timestamps, explicit FK/unique constraints. User existing; Candid
 CP01 CandidateProfile: server-generated UUID; unique user FK; required full name (maximum 200 characters); optional headline and location (each maximum 200), and summary (maximum 4000); UTC creation and update timestamps. Owner is derived from the JWT subject.
 
 CandidateProfile uniqueness applies to active profiles per user. A deleted profile retains its identity and UTC deletion timestamp; a replacement has a new identity. User deletion is restricted while profile history exists. Future business entities must define active-only uniqueness and relationship semantics with soft deletion.
+
+CandidateProfile has a positive Int64 version, initialized to 1 and incremented on each update or logical delete. API versions are decimal strings; profile identity changes on recreation.

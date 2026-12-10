@@ -11,3 +11,5 @@ Add applicable unit/integration tests; follow ACCEPTANCE_CRITERIA.md; record evi
 
 ## Business deletion policy
 Apply the project soft-delete rules in AGENTS.md and architecture.md: active-only access, database-enforced active uniqueness, explicit relationship semantics, and migration, ownership and concurrency tests.
+
+For versioned records, preserve the returned decimal-string version and identity in PUT and DELETE. On 409, refresh and let the user reconcile edits; never silently overwrite or convert Int64 versions to JavaScript numbers.
