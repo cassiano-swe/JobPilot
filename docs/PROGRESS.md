@@ -17,7 +17,7 @@ Branch: `feature/cp00-project-bootstrap`; PR: #2. Status: in review; owner merge
 
 ## CP01 — Candidate profile
 
-Branch: `feature/cp01-candidate-profile`; status: in review, owner merge required.
+Branch: `feature/cp01-candidate-profile`; merged in main as PR #3.
 
 - CP00 confirmed merged in main at `781a450`; clean starting tree, no tracked obsolete SuperApp projects or percentage example. CP00's recorded Compose and test evidence is above; current regression results are below. LEGAL-001 remains pending and LICENSE is unchanged.
 - Added authenticated owner-scoped CRUD, bounded full name, headline, location and summary, and server-generated identity and UTC timestamps. Migration 005 adds a unique user FK and cascading deletion. API contract and manual migration instructions are in README; the domain fields are documented in DOMAIN_MODEL.
@@ -25,3 +25,13 @@ Branch: `feature/cp01-candidate-profile`; status: in review, owner merge require
 - `npm ci`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless` passed, including 18 frontend tests. npm reports 17 audit findings (15 moderate, one high, one critical), unchanged from CP00. An initial test overlapped installation and failed; the sequential retry passed.
 - Implementer reviewed SQL parameterization and ownership, validation, JWT subject handling, cancellation propagation, route matcher, safe logging, migration and license diff; no independent review was available. The integration test exercises 400, 409, 404 and isolation; cancellation is propagated through handlers and database calls but is not separately integration-tested.
 - `dotnet build JobPilot.sln --no-restore -m:1` passed with zero warnings/errors. `docker compose -p jobpilot-cp01 --env-file /tmp/jobpilot-cp00.env up -d --build --wait` and `ps` passed: APIs running, PostgreSQL and web healthy. The isolated stack remains running; migrations are applied manually as documented.
+
+## TECH-001 — Global soft delete
+
+Branch: `feature/tech-001-global-soft-delete`; prepared for owner review and merge.
+
+- Migration 006 retains profile history, enforces one active profile per owner, and restricts physical user deletion. Profile reads, updates and deletes are owner-scoped and active-only; recreation creates a new identity. User authentication has no deletion path and retains its existing activation and email semantics. The table and relationship audit and concurrency outcomes are recorded in architecture.md.
+- `dotnet test JobPilot.sln -m:1` passed 63 tests including 17 disposable PostgreSQL integration tests. `dotnet build JobPilot.sln --no-restore -m:1` passed with zero warnings and errors after fixing an analyzer warning. Migration upgrade and fresh installation, retained history, ownership, duplicate creation and restrictive FK are covered. The concurrent update/delete test checks the invariant but does not force a particular lock ordering; cancellation is propagated but not newly tested.
+- `npm ci`, `npm run build` and `npm test -- --watch=false --browsers=ChromeHeadless` passed (18 tests). npm reported 20 audit findings (18 moderate, one high and one critical); no dependency upgrades were made.
+- Implementer self-review checked parameterized SQL, ownership, active predicates, cancellation, FK and unique index, API contracts and immutable migration. Existing multi-type candidate-profile application code and shared handler predate this change and are scheduled for CP01-R01; no new C# types were added to that file. Independent review was not available.
+- Isolated Compose `up -d --build --wait` and `ps` passed: APIs running, PostgreSQL and web healthy. Applied migrations 004, 005 and 006 successfully to its fresh database; the isolated stack remains running. Initial sandboxed Compose attempt was denied Docker socket access; the authorized retry passed.

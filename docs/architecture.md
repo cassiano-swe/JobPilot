@@ -47,3 +47,9 @@ The IdentityApi binds a login request and calls the Application login handler. T
 The WebApi validates HS256, issuer, audience, signature and expiration locally and applies an authentication fallback policy. Health is anonymous. Both hosts share a symmetric key, and issued tokens remain valid until expiry.
 
 The standalone Angular application provides login and an authenticated dashboard. Guards control navigation and the session is held in memory. The interceptor has no protected business routes configured until a feature is added.
+
+Ordinary business deletion records a UTC `deleted_at`; reads, updates, joins, counts and jobs must exclude deleted rows and related deleted records. Active-only uniqueness is enforced in the database. Foreign keys must not physically cascade into business history; define logical cascade or restriction and transactional boundaries for each relationship. Soft deletion is not erasure; authorized retention or purge workflows require separate design.
+
+Current table audit: `candidate_profiles` is a business table and has soft deletion, a partial unique index per active owner and a restrictive user FK. `users` is an authentication/provisioning table with an existing `active` flag and globally unique email; no user deletion or deactivation endpoint exists. The FK prevents physical user deletion while any profile history exists. No other tables, background jobs or deletion paths exist currently. Future user deletion must explicitly define authentication and logical relationship behavior before implementation.
+
+Profile create uses the partial unique index atomically. Concurrent creates yield at most one active profile; delete and update serialize on the active row, and a later update cannot revive it. A create concurrent with deletion may conflict or create after the delete commits; retry is safe. Deleted profile history retains its original identity.

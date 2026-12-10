@@ -4,6 +4,8 @@ Introduce a domain only when its requirements are supplied. Put domain rules, en
 
 Put versioned SQL in `database/migrations` when schema requirements exist. Keep scripts immutable once applied, review ordering and rollback needs, and select an explicit deployment execution process before use. Seeds belong in `database/seeds`; no execution mechanism is provided.
 
+For every business table and relationship, design soft deletion, active-only queries, uniqueness, indexes and logical cascade or restriction before adding deletion. Use atomic owner-scoped writes and parameterized SQL; never overwrite a deletion timestamp on repeat deletion. Test upgrades from the preceding migration and fresh installs, isolation, retained history and concurrency. Technical artifacts require an explicit applicability decision; purge and erasure are separately authorized processes.
+
 Apply `004_create_users.sql` after verifying the local schema. Use synthetic hashes for persistence tests and keep Npgsql parameter logging disabled for this data source.
 
 Provision the demo account manually using the seed under `database/seeds` on verified local development PostgreSQL. The credential is public. A repeat preserves the existing account, so investigate a failed demo login without resetting an existing user's hash or activation. Both APIs require the matching JWT settings described in the README. Keep credentials, hashes and tokens out of logs and use isolated keys in tests.

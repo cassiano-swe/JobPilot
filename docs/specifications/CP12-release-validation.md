@@ -8,3 +8,6 @@ Inspect template; use explicit controller DTOs, direct handlers, validation and 
 Two authorized sources and daily discovery or documented blocker; LEGAL-001 and owner approval before commercial distribution.
 ## Delivery
 Add applicable unit/integration tests; follow ACCEPTANCE_CRITERIA.md; record evidence and blockers in PROGRESS.md; open PR and stop for approval.
+
+## Business deletion policy
+Apply the project soft-delete rules in AGENTS.md and architecture.md: active-only access, database-enforced active uniqueness, explicit relationship semantics, and migration, ownership and concurrency tests.
