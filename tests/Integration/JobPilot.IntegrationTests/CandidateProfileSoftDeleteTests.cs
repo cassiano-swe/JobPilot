@@ -75,8 +75,16 @@ public sealed class CandidateProfileSoftDeleteTests
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => repository.CreateAsync(TestJwt.UserId, input, default)));
         var created = Assert.Single(results, x => x is not null);
         Assert.NotEqual(old.Id, created!.Id);
-        await using var count = source.CreateCommand("SELECT count(*) FROM candidate_profiles");
-        Assert.Equal(2L, await count.ExecuteScalarAsync());
+        await using var count = source.CreateCommand("SELECT count(*) FROM candidate_profiles WHERE deleted_at IS NULL");
+        Assert.Equal(1L, await count.ExecuteScalarAsync());
+        await using var total = source.CreateCommand("SELECT count(*) FROM candidate_profiles WHERE user_id = @owner");
+        total.Parameters.AddWithValue("owner", TestJwt.UserId);
+        Assert.Equal(2L, await total.ExecuteScalarAsync());
+        var beforeUnauthorized = await ReadHistoryAsync(source, old.Id);
+        Assert.Equal(("Candidate", 2L, deletedAt), beforeUnauthorized);
+        Assert.Null(await repository.UpdateAsync(Guid.NewGuid(), old.Id, old.Version, input with { FullName = "Unauthorized" }, default));
+        Assert.False(await repository.DeleteAsync(Guid.NewGuid(), old.Id, old.Version, default));
+        Assert.Equal(beforeUnauthorized, await ReadHistoryAsync(source, old.Id));
     }
 
     [Fact]
@@ -110,5 +118,15 @@ public sealed class CandidateProfileSoftDeleteTests
         Assert.True(await reader.ReadAsync());
         Assert.Equal(2, reader.GetInt64(0));
         Assert.Equal(results[0], reader.GetBoolean(1));
+    }
+    private static async Task<(string Name, long Version, DateTime DeletedAt)> ReadHistoryAsync(NpgsqlDataSource source, Guid id)
+    {
+        await using var command = source.CreateCommand("SELECT full_name, version, deleted_at FROM candidate_profiles WHERE id = @id");
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        var row = (reader.GetString(0), reader.GetInt64(1), reader.GetDateTime(2));
+        Assert.False(await reader.ReadAsync());
+        return row;
     }
 }

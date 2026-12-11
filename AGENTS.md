@@ -8,3 +8,6 @@ TECH-002 establishes optimistic concurrency for mutable business entities, with 
 
 ## Template Evolution Policy
 At each checkpoint record reusable technical improvements and product-specific exclusions in PROGRESS.md. Never copy product rules, secrets, data or integrations to SuperApp. Cross-repository changes require separate owner authorization and PR; no automatic merges. TEMPLATE-001 reviews validated patterns after CP01-R01.
+
+## Reference use cases
+Follow `src/JobPilot.Application/UseCases/CandidateProfiles` for action-focused direct handlers, explicit HTTP DTO mapping and Application persistence abstractions. Keep one primary type per file, propagate cancellation and keep validation and centralized safe ProblemDetails consistent.

@@ -40,7 +40,7 @@ Independent static review of PR #6 confirmed successful GitHub CI; no independen
 
 ## TECH-002 — Optimistic concurrency
 
-Branch: `feature/tech-002-optimistic-concurrency`; status: awaiting owner review and merge.
+Branch: `feature/tech-002-optimistic-concurrency`; status: merged (PR #8).
 
 - Migration 007 adds positive BIGINT profile versions, including retained history. Writes lock the active owner/id row, validate its expected version, and perform a conditional atomic increment; old identities cannot modify replacements. HTTP versions are decimal strings. Central middleware maps concurrency conflicts; API validation, not-found and duplicate errors are traceable and distinct.
 - `dotnet test JobPilot.sln -m:1` passed 68 tests, including 22 PostgreSQL integration tests. An earlier run exposed a migration test using the current repository before migration 007; fixed by querying the 006 schema directly and reran successfully. Tests cover simultaneous same-version updates and update/delete; both outcomes are also tested in controlled sequential order, but lock scheduling is not explicitly synchronized. Cancellation is tested with a pre-cancelled token, not an in-flight query.
@@ -51,4 +51,21 @@ Branch: `feature/tech-002-optimistic-concurrency`; status: awaiting owner review
 - Follow-up: added update/delete tests for both lock orders, observing the PostgreSQL blocking relationship before committing the first transaction. The first write is issued directly in the test transaction; the competing write exercises the repository. `dotnet test tests/Integration/JobPilot.IntegrationTests/JobPilot.IntegrationTests.csproj -m:1 --filter FullyQualifiedName~CandidateProfileConcurrencyTests` passed all 6 cases outside the sandbox; the sandboxed attempt could not open the test runner socket. The observed lock-wait technique is a reusable testing candidate; profile-specific behavior remains excluded from SuperApp.
 
 ## Next planned work
-After owner merge: CP01-R01 quality, then TEMPLATE-001 reusable SuperApp patterns. LEGAL-001 remains pending.
+After owner review and merge of CP01-R01: TEMPLATE-001 reusable SuperApp patterns, subject to separate authorization. LEGAL-001 remains pending.
+
+## CP01-R01 — Candidate Profile quality
+
+Branch: `feature/cp01-r01-candidate-profile-quality`; status: in review. TECH-002 is merged into main as PR #8.
+
+- Split direct handlers by action and moved the persistence contract to Application abstractions. Kept the profile as an Application read model and documented normalization. The Web API middleware maps missing and duplicate outcomes alongside existing concurrency and validation errors. Simplified repository read/create parameter binding while retaining locked owner/id/version writes and active-only predicates. No migrations or license changes.
+- `dotnet test JobPilot.sln -m:1` passed 88 tests, including 24 PostgreSQL integration tests. Initial focused sandbox runs failed to open the test runner socket; the complete authorized retry passed. Tests cover validator boundaries, focused handler delegation, retained history, active count, cross-owner access, migration upgrades and controlled update/delete lock order. Cancellation is propagated and tested with pre-cancelled tokens, not an in-flight database operation.
+- `npm ci`, `npm run build` and `npm test -- --watch=false --browsers=ChromeHeadless` passed (18 tests); Karma required an authorized retry outside the sandbox. npm reported 20 existing audit findings (18 moderate, one high, one critical).
+- Isolated Compose build and `up -d --build --wait` passed; `ps` showed services running and PostgreSQL and web healthy. Applied migrations 004–007 to its new database. The isolated stack remains running.
+- Implementer self-review checked layer direction, focused handlers, parameterized SQL, cancellation, exception mapping, ownership, soft deletion and concurrency. No independent review was available.
+- TEMPLATE-001 candidates: action-focused handlers, persistence boundaries, centralized safe error mapping, active-only database invariants and deterministic lock-order tests. Exclude Candidate Profile fields, validation rules, data and integrations. No SuperApp changes; separate owner authorization and PR remain required.
+
+### CP01-R01 review follow-up
+
+- Addressed the five review findings: handlers classify missing and duplicate results; exceptions have default messages; transactional locking/version checks and write execution are separated; history assertions compare the retained row before and after unauthorized writes. HTTP scenarios now run with isolated databases per scenario.
+- Added PostgreSQL tests for missing and stale writes, update errors, an AFTER UPDATE trigger failure, and cancellation during an observed row-lock wait. They verify unchanged values and version, no remaining test sessions with pooling disabled, and a subsequent successful write. The trigger fails inside the update statement after row modification; there is no injected failure between a successful statement and commit. A lost connection during commit has an inherently uncertain outcome; reconcile rather than retry blindly.
+- `dotnet test JobPilot.sln -m:1` passed 98 tests, including 34 integration tests, before extracting the shared HTTP test setup. `dotnet test tests/Integration/JobPilot.IntegrationTests/JobPilot.IntegrationTests.csproj -m:1 --filter FullyQualifiedName~CandidateProfileTests` passed all 6 HTTP scenarios after extracting the shared setup. No frontend or schema changes in this follow-up; previous Angular, Compose and migration results remain recorded above. npm findings and LEGAL-001 remain pending.
