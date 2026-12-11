@@ -1,7 +1,6 @@
 using System.Globalization;
 using FluentValidation;
 using FluentValidation.Results;
-using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.CandidateProfiles;
 using JobPilot.Application.UseCases.CandidateProfiles.Create;
 using JobPilot.Application.UseCases.CandidateProfiles.Get;
@@ -34,7 +33,7 @@ public sealed class CandidateProfileController(GetCandidateProfileHandler getHan
     {
         if (!TryOwner(out var owner)) return Unauthorized();
         var profile = await getHandler.HandleAsync(owner, ct);
-        return profile is null ? throw new ResourceNotFoundException() : Ok(ToResponse(profile));
+        return Ok(ToResponse(profile));
     }
     [HttpPost]
     [ProducesResponseType(typeof(CandidateProfileResponse), StatusCodes.Status201Created)]
@@ -44,7 +43,7 @@ public sealed class CandidateProfileController(GetCandidateProfileHandler getHan
     {
         if (!TryOwner(out var owner)) return Unauthorized();
         var profile = await createHandler.HandleAsync(owner, new(request.FullName, request.Headline, request.Location, request.Summary), ct);
-        return profile is null ? throw new CandidateProfileAlreadyExistsException() : CreatedAtAction(nameof(Get), ToResponse(profile));
+        return CreatedAtAction(nameof(Get), ToResponse(profile));
     }
     [HttpPut]
     [ProducesResponseType(typeof(CandidateProfileResponse), StatusCodes.Status200OK)]
@@ -56,7 +55,7 @@ public sealed class CandidateProfileController(GetCandidateProfileHandler getHan
         if (!TryOwner(out var owner)) return Unauthorized();
         var (id, version) = Identity(request.Id, request.Version);
         var profile = await updateHandler.HandleAsync(owner, id, version, new(request.FullName, request.Headline, request.Location, request.Summary), ct);
-        return profile is null ? throw new ResourceNotFoundException() : Ok(ToResponse(profile));
+        return Ok(ToResponse(profile));
     }
     [HttpDelete]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -67,6 +66,7 @@ public sealed class CandidateProfileController(GetCandidateProfileHandler getHan
     {
         if (!TryOwner(out var owner)) return Unauthorized();
         var identity = Identity(id, version);
-        return await deleteHandler.HandleAsync(owner, identity.Id, identity.Version, ct) ? NoContent() : throw new ResourceNotFoundException();
+        await deleteHandler.HandleAsync(owner, identity.Id, identity.Version, ct);
+        return NoContent();
     }
 }

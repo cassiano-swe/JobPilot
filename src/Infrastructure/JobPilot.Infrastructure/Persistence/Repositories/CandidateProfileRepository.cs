@@ -42,14 +42,25 @@ public sealed class CandidateProfileRepository(NpgsqlDataSource source) : ICandi
     {
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var check = new NpgsqlCommand("SELECT version FROM candidate_profiles WHERE user_id = @owner AND id = @id AND deleted_at IS NULL FOR UPDATE", connection, transaction))
-        {
-            check.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
-            check.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, id);
-            var current = await check.ExecuteScalarAsync(ct);
-            if (current is null) return null;
-            if ((long)current != version) throw new OptimisticConcurrencyException();
-        }
+        if (!await LockAndValidateVersionAsync(connection, transaction, owner, id, version, ct)) return null;
+        var result = await ExecuteWriteAsync(connection, transaction, owner, id, version, input, ct);
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    private static async Task<bool> LockAndValidateVersionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid id, long version, CancellationToken ct)
+    {
+        await using var check = new NpgsqlCommand("SELECT version FROM candidate_profiles WHERE user_id = @owner AND id = @id AND deleted_at IS NULL FOR UPDATE", connection, transaction);
+        check.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
+        check.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, id);
+        var current = await check.ExecuteScalarAsync(ct);
+        if (current is null) return false;
+        if ((long)current != version) throw new OptimisticConcurrencyException();
+        return true;
+    }
+
+    private static async Task<CandidateProfile> ExecuteWriteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid id, long version, CandidateProfileInput? input, CancellationToken ct)
+    {
         var set = input is null
             ? "deleted_at = now(), updated_at = now(), version = version + 1"
             : "full_name = @name, headline = @headline, location = @location, summary = @summary, updated_at = now(), version = version + 1";
@@ -58,14 +69,7 @@ public sealed class CandidateProfileRepository(NpgsqlDataSource source) : ICandi
         command.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, id);
         command.Parameters.AddWithValue("version", NpgsqlDbType.Bigint, version);
         if (input is not null) AddInput(command, input);
-        CandidateProfile result;
-        await using (var reader = await command.ExecuteReaderAsync(ct))
-        {
-            if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("Locked profile was not updated.");
-            result = Read(reader);
-        }
-        await transaction.CommitAsync(ct);
-        return result;
+        return await ReadSingleAsync(command, ct) ?? throw new InvalidOperationException("Locked profile was not updated.");
     }
 
     private static void AddInput(NpgsqlCommand command, CandidateProfileInput input)

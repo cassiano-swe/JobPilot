@@ -1,4 +1,5 @@
 using JobPilot.Application.Abstractions.Persistence;
+using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.CandidateProfiles;
 using NSubstitute;
 using Xunit;
@@ -17,9 +18,7 @@ public sealed class DeleteCandidateProfileHandlerTests
         var handler = new DeleteCandidateProfileHandler(repository);
         var id = Guid.NewGuid();
 
-        var result = await handler.HandleAsync(owner, id, 1, cancellation.Token);
-
-        Assert.False(result);
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => handler.HandleAsync(owner, id, 1, cancellation.Token));
         await repository.Received(1).DeleteAsync(owner, id, 1, cancellation.Token);
     }
     [Fact]
@@ -32,8 +31,8 @@ public sealed class DeleteCandidateProfileHandlerTests
         repository.DeleteAsync(owner, id, 1, cancellation.Token).Returns(true);
         var handler = new DeleteCandidateProfileHandler(repository);
 
-        var result = await handler.HandleAsync(owner, id, 1, cancellation.Token);
+        await handler.HandleAsync(owner, id, 1, cancellation.Token);
 
-        Assert.True(result);
+        await repository.Received(1).DeleteAsync(owner, id, 1, cancellation.Token);
     }
 }

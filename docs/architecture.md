@@ -60,3 +60,5 @@ Mutable business records use a positive BIGINT version, initialized to 1 and inc
 ## Candidate Profile reference use cases
 
 Candidate Profile is an Application read model rather than a Domain entity: it carries persisted values without behavior; validation belongs at the write use-case boundary and active-owner uniqueness and concurrency are database invariants. The four direct handlers live under `src/JobPilot.Application/UseCases/CandidateProfiles`; the repository contract is in Application/Abstractions/Persistence. Controllers map explicit HTTP DTOs and the middleware maps application exceptions to safe ProblemDetails. The required full name is checked before persistence and trimmed on storage; optional values are stored as supplied, including whitespace, and may be null. Length limits apply to input before trimming.
+
+A failure during commit or a lost database connection can leave the commit outcome unknown to the caller. Do not silently retry a user write; re-read the resource and reconcile identity and version before any explicit follow-up.

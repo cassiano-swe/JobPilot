@@ -1,4 +1,5 @@
 using JobPilot.Application.Abstractions.Persistence;
+using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.CandidateProfiles;
 using NSubstitute;
 using Xunit;
@@ -19,9 +20,7 @@ public sealed class UpdateCandidateProfileHandlerTests
         var id = Guid.NewGuid();
         var input = new CandidateProfileInput("Candidate", null, null, null);
 
-        var result = await handler.HandleAsync(owner, id, 1, input, cancellation.Token);
-
-        Assert.Null(result);
+        await Assert.ThrowsAsync<ResourceNotFoundException>(() => handler.HandleAsync(owner, id, 1, input, cancellation.Token));
         await repository.Received(1).UpdateAsync(owner, id, 1, input, cancellation.Token);
     }
 

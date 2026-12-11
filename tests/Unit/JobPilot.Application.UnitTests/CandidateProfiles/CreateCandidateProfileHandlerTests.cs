@@ -1,4 +1,5 @@
 using JobPilot.Application.Abstractions.Persistence;
+using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.CandidateProfiles;
 using NSubstitute;
 using Xunit;
@@ -18,9 +19,7 @@ public sealed class CreateCandidateProfileHandlerTests
         var handler = new CreateCandidateProfileHandler(repository, new CandidateProfileValidator());
         var input = new CandidateProfileInput("Candidate", null, null, null);
 
-        var result = await handler.HandleAsync(owner, input, cancellation.Token);
-
-        Assert.Null(result);
+        await Assert.ThrowsAsync<CandidateProfileAlreadyExistsException>(() => handler.HandleAsync(owner, input, cancellation.Token));
         await repository.Received(1).CreateAsync(owner, input, cancellation.Token);
     }
 
