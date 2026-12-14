@@ -1,5 +1,5 @@
 # CP01-R01 — Candidate Profile Quality Improvement
-Status: pending. Dependencies: TECH-002. Blocks CP02 and CP03. Backend only; Angular feature components remain CP11.
+Status: merged (PR #9). Dependencies: TECH-002. Blocks CP02 and CP03. Backend only; Angular feature components remain CP11.
 ## Objective
 Make Candidate Profile the reference implementation for subsequent use cases, preserving TECH-002 HTTP contracts, optimistic concurrency and soft-delete policy. Read architecture.md, development-guide.md, testing-strategy.md and AGENTS.md.
 ## Required corrections
