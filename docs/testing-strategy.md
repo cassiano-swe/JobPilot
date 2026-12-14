@@ -7,3 +7,5 @@ For business deletion, test retained rows, repeat deletion, active-only access, 
 From `src/Presentation/JobPilot.Web`, run `npm ci`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless`. The Angular tests cover login, session handling, guards, and the authentication interceptor. When adding protected business routes, update the route matcher and test its token boundaries.
 
 For optimistic concurrency, test migration upgrades and fresh schemas, competing same-version writes, controlled update/delete orders, stale identity after recreation, cross-owner access, retained database values, cancellation and safe 400/404/409 responses. Use explicit synchronization instead of sleeps where order matters.
+
+For resumes, generate deterministic local PDF fixtures and cover valid extraction, malformed content, MIME mismatch, textless and oversized files, extraction cancellation, owner isolation, paginated metadata lists, immutable correction history, soft deletion, restrictive relationships and migration 007-to-008 upgrade. Concurrency tests cover same-version updates and update/delete outcomes; retained revisions must match the winning operation.

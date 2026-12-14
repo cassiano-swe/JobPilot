@@ -74,6 +74,22 @@ public class AdditionalMiddlewareTests
         Assert.Equal(LogLevel.Error, Assert.Single(logger.Entries).Level);
     }
 
+    [Theory]
+    [InlineData("document", 400, "INVALID_RESUME_DOCUMENT")]
+    [InlineData("text", 422, "RESUME_TEXT_REQUIRED")]
+    public async Task ResumeFailuresProduceSafeTraceableProblems(string failure, int status, string errorCode)
+    {
+        Exception exception = failure == "document" ? new InvalidResumeDocumentException() : new ResumeTextRequiredException();
+        var context = new DefaultHttpContext { TraceIdentifier = "resume-trace" };
+        context.Response.Body = new MemoryStream();
+        await new ExceptionHandlingMiddleware(_ => throw exception, new CaptureLogger<ExceptionHandlingMiddleware>()).InvokeAsync(context);
+        Assert.Equal(status, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Equal(errorCode, body.RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal("resume-trace", body.RootElement.GetProperty("traceId").GetString());
+    }
+
     [Fact] public async Task ExceptionCancellationIsPropagated()
     {
         using var cts = new CancellationTokenSource(); cts.Cancel();
