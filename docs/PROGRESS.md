@@ -51,11 +51,11 @@ Branch: `feature/tech-002-optimistic-concurrency`; status: merged (PR #8).
 - Follow-up: added update/delete tests for both lock orders, observing the PostgreSQL blocking relationship before committing the first transaction. The first write is issued directly in the test transaction; the competing write exercises the repository. `dotnet test tests/Integration/JobPilot.IntegrationTests/JobPilot.IntegrationTests.csproj -m:1 --filter FullyQualifiedName~CandidateProfileConcurrencyTests` passed all 6 cases outside the sandbox; the sandboxed attempt could not open the test runner socket. The observed lock-wait technique is a reusable testing candidate; profile-specific behavior remains excluded from SuperApp.
 
 ## Next planned work
-After owner review and merge of CP01-R01: TEMPLATE-001 reusable SuperApp patterns, subject to separate authorization. LEGAL-001 remains pending.
+CP02 — Resume Management is next. Owner explicitly deferred TEMPLATE-001 on 2026-12-14; it is non-blocking and requires explicit reactivation. LEGAL-001 remains pending.
 
 ## CP01-R01 — Candidate Profile quality
 
-Branch: `feature/cp01-r01-candidate-profile-quality`; status: in review. TECH-002 is merged into main as PR #8.
+Branch: `feature/cp01-r01-candidate-profile-quality`; status: merged (PR #9). TECH-002 is merged into main as PR #8.
 
 - Split direct handlers by action and moved the persistence contract to Application abstractions. Kept the profile as an Application read model and documented normalization. The Web API middleware maps missing and duplicate outcomes alongside existing concurrency and validation errors. Simplified repository read/create parameter binding while retaining locked owner/id/version writes and active-only predicates. No migrations or license changes.
 - `dotnet test JobPilot.sln -m:1` passed 88 tests, including 24 PostgreSQL integration tests. Initial focused sandbox runs failed to open the test runner socket; the complete authorized retry passed. Tests cover validator boundaries, focused handler delegation, retained history, active count, cross-owner access, migration upgrades and controlled update/delete lock order. Cancellation is propagated and tested with pre-cancelled tokens, not an in-flight database operation.
@@ -69,3 +69,8 @@ Branch: `feature/cp01-r01-candidate-profile-quality`; status: in review. TECH-00
 - Addressed the five review findings: handlers classify missing and duplicate results; exceptions have default messages; transactional locking/version checks and write execution are separated; history assertions compare the retained row before and after unauthorized writes. HTTP scenarios now run with isolated databases per scenario.
 - Added PostgreSQL tests for missing and stale writes, update errors, an AFTER UPDATE trigger failure, and cancellation during an observed row-lock wait. They verify unchanged values and version, no remaining test sessions with pooling disabled, and a subsequent successful write. The trigger fails inside the update statement after row modification; there is no injected failure between a successful statement and commit. A lost connection during commit has an inherently uncertain outcome; reconcile rather than retry blindly.
 - `dotnet test JobPilot.sln -m:1` passed 98 tests, including 34 integration tests, before extracting the shared HTTP test setup. `dotnet test tests/Integration/JobPilot.IntegrationTests/JobPilot.IntegrationTests.csproj -m:1 --filter FullyQualifiedName~CandidateProfileTests` passed all 6 HTTP scenarios after extracting the shared setup. No frontend or schema changes in this follow-up; previous Angular, Compose and migration results remain recorded above. npm findings and LEGAL-001 remain pending.
+
+### Owner decision and independent follow-up
+
+- PR #9 merged on 2026-12-11 (merge commit 79351e0). Independent static follow-up review of beb8c61 recommended approval with non-blocking caveats; backend/frontend CI succeeded. Reviewer did not independently run tests.
+- Owner deferred TEMPLATE-001 on 2026-12-14. Continue CP02, then CP03 and subsequent checkpoints in dependency order. Preserve reusable patterns and exclusions. Before template promotion, add pooling-enabled rollback/reuse coverage (MaxPoolSize=1); document remaining post-statement/pre-commit test limitations. No SuperApp changes authorized.
