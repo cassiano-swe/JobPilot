@@ -13,10 +13,12 @@ public sealed class CreateResumeHandler(IPdfTextExtractor extractor, IResumeRepo
         if (string.IsNullOrWhiteSpace(sourceFileName) || sourceFileName.Length > 255)
             throw new ValidationException([new ValidationFailure("file", "A source file name of at most 255 characters is required.")]);
 
+        await validator.ValidateMetadataAndThrowAsync(name, cancellationToken);
+
         var text = await extractor.ExtractAsync(content, cancellationToken);
         if (string.IsNullOrWhiteSpace(text)) throw new ResumeTextRequiredException();
 
-        var input = new ResumeInput(name, text);
+        var input = new ResumeInput(ResumeNormalizer.NormalizeName(name!), ResumeNormalizer.NormalizeText(text));
         await validator.ValidateAndThrowAsync(input, cancellationToken);
         return await repository.CreateAsync(owner, input, sourceFileName, cancellationToken);
     }

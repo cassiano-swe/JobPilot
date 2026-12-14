@@ -8,6 +8,7 @@ using JobPilot.Application.Abstractions.Documents;
 using JobPilot.Application.UseCases.Resumes;
 using JobPilot.Application.UseCases.Resumes.Create;
 using JobPilot.Application.UseCases.Resumes.Delete;
+using JobPilot.Application.UseCases.Resumes.Default;
 using JobPilot.Application.UseCases.Resumes.Get;
 using JobPilot.Application.UseCases.Resumes.List;
 using JobPilot.Application.UseCases.Resumes.Update;
@@ -28,7 +29,7 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICandidateProfileRepository, CandidateProfileRepository>();
         services.AddScoped<IResumeRepository, ResumeRepository>();
-        services.AddScoped<IPdfTextExtractor, PdfTextExtractor>();
+        services.AddSingleton<IPdfTextExtractor, PdfTextExtractor>();
         services.AddScoped<CandidateProfileValidator>();
         services.AddScoped<CreateCandidateProfileHandler>();
         services.AddScoped<GetCandidateProfileHandler>();
@@ -39,6 +40,7 @@ public static class DependencyInjection
         services.AddScoped<GetResumeHandler>();
         services.AddScoped<ListResumesHandler>();
         services.AddScoped<UpdateResumeHandler>();
+        services.AddScoped<SetResumeDefaultHandler>();
         services.AddScoped<DeleteResumeHandler>();
         return services;
     }

@@ -79,4 +79,78 @@ public sealed class ResumeConcurrencyTests
         Assert.Equal(active is null, reader.GetBoolean(1));
         Assert.Equal(active is null ? 1 : 2, reader.GetInt64(2));
     }
+
+    [Fact]
+    public async Task ConcurrentDefaultSelections_SerializeAndIncrementEveryChangedAggregate()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        await DatabaseMigrations.ApplyAllAsync(source);
+        var owner = Guid.NewGuid();
+        await new UserRepository(source).CreateAsync(User.Reconstitute(owner, "Owner", "resume-default-concurrency@example.test", "hash", true), default);
+        var repository = new ResumeRepository(source);
+        var first = await repository.CreateAsync(owner, new("First", "first"), "first.pdf", default);
+        var second = await repository.CreateAsync(owner, new("Second", "second"), "second.pdf", default);
+
+        var outcomes = await Task.WhenAll(
+            Record.ExceptionAsync(() => repository.SetDefaultAsync(owner, first.Id, 1, true, default)),
+            Record.ExceptionAsync(() => repository.SetDefaultAsync(owner, second.Id, 1, true, default)));
+
+        Assert.All(outcomes, Assert.Null);
+        await using var command = source.CreateCommand("SELECT id, version, is_default FROM resumes WHERE user_id = @owner ORDER BY id");
+        command.Parameters.AddWithValue("owner", owner);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<(Guid Id, long Version, bool IsDefault)>();
+        while (await reader.ReadAsync()) rows.Add((reader.GetGuid(0), reader.GetInt64(1), reader.GetBoolean(2)));
+        Assert.Single(rows, row => row.IsDefault);
+        Assert.Equal([2L, 3L], rows.Select(row => row.Version).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task ConcurrentSelectionOfSameTarget_OneWinsAndOneConflicts()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        await DatabaseMigrations.ApplyAllAsync(source);
+        var owner = Guid.NewGuid();
+        await new UserRepository(source).CreateAsync(User.Reconstitute(owner, "Owner", "resume-default-stale@example.test", "hash", true), default);
+        var repository = new ResumeRepository(source);
+        var resume = await repository.CreateAsync(owner, new("Resume", "text"), "resume.pdf", default);
+
+        var outcomes = await Task.WhenAll(
+            Record.ExceptionAsync(() => repository.SetDefaultAsync(owner, resume.Id, 1, true, default)),
+            Record.ExceptionAsync(() => repository.SetDefaultAsync(owner, resume.Id, 1, true, default)));
+
+        Assert.Single(outcomes, outcome => outcome is null);
+        Assert.Single(outcomes, outcome => outcome is OptimisticConcurrencyException);
+    }
+
+    [Fact]
+    public async Task RevisionInsertFailure_RollsBackParentAndHistory()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        await DatabaseMigrations.ApplyAllAsync(source);
+        var owner = Guid.NewGuid();
+        await new UserRepository(source).CreateAsync(User.Reconstitute(owner, "Owner", "resume-revision-rollback@example.test", "hash", true), default);
+        var repository = new ResumeRepository(source);
+        var resume = await repository.CreateAsync(owner, new("Original", "original"), "resume.pdf", default);
+        await using (var trigger = source.CreateCommand("CREATE FUNCTION reject_resume_revision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER reject_resume_revision AFTER INSERT ON resume_versions FOR EACH ROW EXECUTE FUNCTION reject_resume_revision();"))
+            await trigger.ExecuteNonQueryAsync();
+
+        await Assert.ThrowsAsync<PostgresException>(() => repository.UpdateAsync(owner, resume.Id, 1, new("Changed", "changed"), default));
+
+        var unchanged = await repository.GetAsync(owner, resume.Id, default);
+        Assert.NotNull(unchanged);
+        Assert.Equal("Original", unchanged.Name);
+        Assert.Equal("original", unchanged.Text);
+        Assert.Equal(1, unchanged.Version);
+        Assert.Equal(1, unchanged.CurrentRevisionNumber);
+        await using var count = source.CreateCommand("SELECT count(*) FROM resume_versions WHERE resume_id = @id");
+        count.Parameters.AddWithValue("id", resume.Id);
+        Assert.Equal(1L, await count.ExecuteScalarAsync());
+    }
 }

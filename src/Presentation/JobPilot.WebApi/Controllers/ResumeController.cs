@@ -5,6 +5,7 @@ using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.Resumes;
 using JobPilot.Application.UseCases.Resumes.Create;
 using JobPilot.Application.UseCases.Resumes.Delete;
+using JobPilot.Application.UseCases.Resumes.Default;
 using JobPilot.Application.UseCases.Resumes.Get;
 using JobPilot.Application.UseCases.Resumes.List;
 using JobPilot.Application.UseCases.Resumes.Update;
@@ -14,7 +15,7 @@ namespace JobPilot.WebApi.Controllers;
 
 [ApiController]
 [Route("api/resumes")]
-public sealed class ResumeController(ListResumesHandler listHandler, GetResumeHandler getHandler, CreateResumeHandler createHandler, UpdateResumeHandler updateHandler, DeleteResumeHandler deleteHandler) : ControllerBase
+public sealed class ResumeController(ListResumesHandler listHandler, GetResumeHandler getHandler, CreateResumeHandler createHandler, UpdateResumeHandler updateHandler, SetResumeDefaultHandler defaultHandler, DeleteResumeHandler deleteHandler) : ControllerBase
 {
     private bool TryOwner(out Guid owner) => Guid.TryParse(User.FindFirst("sub")?.Value, out owner);
 
@@ -77,6 +78,19 @@ public sealed class ResumeController(ListResumesHandler listHandler, GetResumeHa
         return Ok(ToResponse(resume));
     }
 
+    [HttpPut("{id:guid}/default")]
+    [ProducesResponseType(typeof(ResumeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetDefault(Guid id, SetResumeDefaultRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryOwner(out var owner)) return Unauthorized();
+        ValidateId(id);
+        var resume = await defaultHandler.HandleAsync(owner, id, ParseVersion(request.Version), request.IsDefault, cancellationToken);
+        return Ok(ToResponse(resume));
+    }
+
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -102,6 +116,6 @@ public sealed class ResumeController(ListResumesHandler listHandler, GetResumeHa
         return parsed;
     }
 
-    private static ResumeResponse ToResponse(Resume resume) => new(resume.Id, resume.Version.ToString(CultureInfo.InvariantCulture), resume.Name, resume.CurrentVersionId, resume.Text, resume.SourceFileName, resume.CreatedAt, resume.UpdatedAt, resume.VersionCreatedAt);
-    private static ResumeSummaryResponse ToSummaryResponse(ResumeSummary resume) => new(resume.Id, resume.Version.ToString(CultureInfo.InvariantCulture), resume.Name, resume.CreatedAt, resume.UpdatedAt);
+    private static ResumeResponse ToResponse(Resume resume) => new(resume.Id, resume.Version.ToString(CultureInfo.InvariantCulture), resume.Name, resume.IsDefault, resume.CurrentVersionId, resume.CurrentRevisionNumber.ToString(CultureInfo.InvariantCulture), resume.Text, resume.SourceFileName, resume.CreatedAt, resume.UpdatedAt, resume.VersionCreatedAt);
+    private static ResumeSummaryResponse ToSummaryResponse(ResumeSummary resume) => new(resume.Id, resume.Version.ToString(CultureInfo.InvariantCulture), resume.Name, resume.IsDefault, resume.CurrentVersionId, resume.CurrentRevisionNumber.ToString(CultureInfo.InvariantCulture), resume.CreatedAt, resume.UpdatedAt);
 }

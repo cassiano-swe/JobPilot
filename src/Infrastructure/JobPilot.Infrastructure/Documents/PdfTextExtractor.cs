@@ -8,12 +8,15 @@ namespace JobPilot.Infrastructure.Documents;
 
 public sealed class PdfTextExtractor : IPdfTextExtractor
 {
+    private readonly SemaphoreSlim parseSlots = new(2, 2);
+
     public async Task<string> ExtractAsync(Stream content, CancellationToken cancellationToken)
     {
         var bytes = await ReadBoundedAsync(content, cancellationToken);
         if (bytes.Length < 5 || !bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8))
             throw new InvalidResumeDocumentException();
 
+        await parseSlots.WaitAsync(cancellationToken);
         try
         {
             using var document = PdfDocument.Open(bytes);
@@ -44,6 +47,10 @@ public sealed class PdfTextExtractor : IPdfTextExtractor
         catch (Exception)
         {
             throw new InvalidResumeDocumentException();
+        }
+        finally
+        {
+            parseSlots.Release();
         }
     }
 

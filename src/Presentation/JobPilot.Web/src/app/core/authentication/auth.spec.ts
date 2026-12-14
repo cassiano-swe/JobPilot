@@ -127,16 +127,32 @@ describe('Authentication', () => {
     }
   });
 
-  it('matches only the candidate profile business route', () => {
+  it('matches only the configured candidate profile and resume routes', () => {
     const token = establish();
     client.get('/business-api/api/candidate-profile').subscribe();
     const request = http.expectOne('/business-api/api/candidate-profile');
     expect(request.request.headers.get('Authorization')).toBe('Bearer ' + token);
     request.flush(null);
+    for (const [method, url] of [
+      ['GET', '/business-api/api/resumes?limit=50&offset=0'],
+      ['POST', '/business-api/api/resumes'],
+      ['PUT', '/business-api/api/resumes/00000000-0000-0000-0000-000000000001'],
+      ['DELETE', '/business-api/api/resumes/00000000-0000-0000-0000-000000000001?version=1'],
+    ]) {
+      client.request(method, url).subscribe();
+      const resumeRequest = http.expectOne({ method, url });
+      expect(resumeRequest.request.headers.get('Authorization')).toBe('Bearer ' + token);
+      resumeRequest.flush(null);
+    }
     expect(config.isProtectedBusinessUrl('/business-api/api/candidate-profile')).toBeTrue();
     expect(config.isProtectedBusinessUrl('/business-api/api/candidate-profile?x=1')).toBeTrue();
     expect(config.isProtectedBusinessUrl('/business-api/api/candidate-profile-other')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('/business-api/api/resumes')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/resumes?limit=1')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/resumes/id/default')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/resumes-other')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/candidate-profile')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/resumes')).toBeFalse();
   });
 
   it('omits credentials on an expired session before its timer runs', () => {

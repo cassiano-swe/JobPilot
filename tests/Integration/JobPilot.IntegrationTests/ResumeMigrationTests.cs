@@ -10,7 +10,7 @@ namespace JobPilot.IntegrationTests;
 public sealed class ResumeMigrationTests
 {
     [Fact]
-    public async Task Migration008_UpgradesPreviousSchemaAndRestrictsPhysicalCascades()
+    public async Task Migrations008And009_UpgradePreviousSchemaAndRestrictDefaultsAndCascades()
     {
         await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
         await database.StartAsync();
@@ -21,7 +21,25 @@ public sealed class ResumeMigrationTests
 
         var owner = Guid.NewGuid();
         await new UserRepository(source).CreateAsync(User.Reconstitute(owner, "Owner", "resume-migration@example.test", "hash", true), default);
-        var resume = await new ResumeRepository(source).CreateAsync(owner, new ResumeInput("Resume", "text"), "resume.pdf", default);
+        await using (var existingResume = source.CreateCommand("INSERT INTO resumes (id, user_id, name) VALUES (@id, @owner, 'Existing'); INSERT INTO resume_versions (id, resume_id, version_number, extracted_text) VALUES (gen_random_uuid(), @id, 1, 'existing text')"))
+        {
+            existingResume.Parameters.AddWithValue("id", Guid.NewGuid());
+            existingResume.Parameters.AddWithValue("owner", owner);
+            await existingResume.ExecuteNonQueryAsync();
+        }
+        await using (var apply = source.CreateCommand(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "migrations", "009_resume_default.sql"))))
+            await apply.ExecuteNonQueryAsync();
+        await using (var migrated = source.CreateCommand("SELECT bool_and(NOT is_default) FROM resumes"))
+            Assert.True((bool)(await migrated.ExecuteScalarAsync())!);
+
+        var repository = new ResumeRepository(source);
+        var resume = await repository.CreateAsync(owner, new ResumeInput("Resume", "text"), "resume.pdf", default);
+        var second = await repository.CreateAsync(owner, new ResumeInput("Second", "second"), "second.pdf", default);
+        await repository.SetDefaultAsync(owner, resume.Id, 1, true, default);
+        await using var duplicateDefault = source.CreateCommand("UPDATE resumes SET is_default = TRUE WHERE id = @id");
+        duplicateDefault.Parameters.AddWithValue("id", second.Id);
+        var uniqueness = await Assert.ThrowsAsync<PostgresException>(() => duplicateDefault.ExecuteNonQueryAsync());
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, uniqueness.SqlState);
 
         await using var deleteUser = source.CreateCommand("DELETE FROM users WHERE id = @id");
         deleteUser.Parameters.AddWithValue("id", owner);

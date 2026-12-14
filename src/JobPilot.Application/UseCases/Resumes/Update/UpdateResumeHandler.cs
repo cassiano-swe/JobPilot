@@ -9,6 +9,7 @@ public sealed class UpdateResumeHandler(IResumeRepository repository, ResumeVali
     public async Task<Resume> HandleAsync(Guid owner, Guid id, long version, ResumeInput input, CancellationToken cancellationToken)
     {
         await validator.ValidateAndThrowAsync(input, cancellationToken);
-        return await repository.UpdateAsync(owner, id, version, input, cancellationToken) ?? throw new ResourceNotFoundException();
+        var normalized = new ResumeInput(ResumeNormalizer.NormalizeName(input.Name!), ResumeNormalizer.NormalizeText(input.Text!));
+        return await repository.UpdateAsync(owner, id, version, normalized, cancellationToken) ?? throw new ResourceNotFoundException();
     }
 }

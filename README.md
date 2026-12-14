@@ -106,7 +106,7 @@ The Web API validates JWTs and applies an authentication fallback policy to new 
 
 `/login` is public and `/dashboard` is private. The root and unknown paths lead to the dashboard for an active session or to sign-in otherwise. The frontend keeps the access token in memory, so a full reload requires a new login. An expired session returns to sign-in even when idle. Sign-out clears the local session. An issued JWT remains usable until server-side expiration.
 
-The interceptor has no protected business routes configured in this template. When adding one, update `core/config/api-config.ts` and its tests so tokens are sent only to the intended endpoints.
+The interceptor sends access tokens only to the configured same-origin Candidate Profile and Resume API routes. Its exact-path and child-path matching is covered by tests so similarly prefixed and external URLs do not receive credentials.
 
 ## Tests
 
@@ -124,6 +124,8 @@ PUT replaces all fields and requires the observed identity and version: `{"id":"
 
 ## Resume API
 
-Apply migrations through 008. Authenticated `POST /api/resumes` accepts `multipart/form-data` fields `name` and `file`. The name is required and at most 200 characters. The file must be a PDF no larger than 10 MiB; extraction is limited to 200 pages and 200,000 characters. Malformed or unsupported PDFs return 400, and PDFs without actionable text return 422. The original PDF is discarded after local extraction.
+Apply migrations through 009. Authenticated `POST /api/resumes` accepts `multipart/form-data` fields `name` and `file`. The name is required and at most 200 characters. The file must be a PDF no larger than 10 MiB; extraction is limited to 200 pages and 200,000 characters. Malformed or unsupported PDFs return 400, and PDFs without actionable text return 422. The original PDF is discarded after local extraction. Creating a resume does not make it the default.
 
-`GET /api/resumes?limit=50&offset=0` returns bounded metadata summaries; limit must be 1–100 and offset nonnegative. `GET /api/resumes/{id}` returns the current text and metadata. `PUT /api/resumes/{id}` accepts `{"version":"1","name":"Corrected resume","text":"Corrected truthful text"}` and appends an immutable revision. `DELETE /api/resumes/{id}?version=2` soft-deletes the resume and hides all its retained revisions from ordinary access. Versions are positive Int64 decimal strings. Missing, deleted and wrong-owner identities return the same 404; stale writes return 409 and must be reconciled rather than retried automatically.
+`GET /api/resumes?limit=50&offset=0` returns bounded metadata summaries; limit must be 1–100 and offset nonnegative. `GET /api/resumes/{id}` returns the current text and metadata. Both expose `isDefault`, `currentVersionId`, and the decimal-string `currentRevisionNumber`. `PUT /api/resumes/{id}` accepts `{"version":"1","name":"Corrected resume","text":"Corrected truthful text"}`. A normalized text change appends exactly one immutable revision; a name-only change increments only the aggregate version, and a normalized no-op validates the expected version without changing either number. Names are trimmed; CRLF/CR text is normalized to LF and surrounding text whitespace is trimmed.
+
+`PUT /api/resumes/{id}/default` accepts `{"version":"1","isDefault":true}` or `false`. An owner may have at most one active default resume. Switching the default atomically clears the previous default and increments the aggregate version of every changed resume; it never appends a text revision. Clearing or deleting the default leaves the owner without one. `DELETE /api/resumes/{id}?version=2` soft-deletes the resume and hides all retained revisions from ordinary access. Aggregate versions and revision numbers are independent positive Int64 decimal strings. Missing, deleted and wrong-owner identities return the same 404; stale writes return 409 and must be reconciled rather than retried automatically.
