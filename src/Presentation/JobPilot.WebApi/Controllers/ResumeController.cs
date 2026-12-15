@@ -87,7 +87,9 @@ public sealed class ResumeController(ListResumesHandler listHandler, GetResumeHa
     {
         if (!TryOwner(out var owner)) return Unauthorized();
         ValidateId(id);
-        var resume = await defaultHandler.HandleAsync(owner, id, ParseVersion(request.Version), request.IsDefault, cancellationToken);
+        if (request.IsDefault is null)
+            throw new ValidationException([new ValidationFailure("isDefault", "An explicit boolean default state is required.")]);
+        var resume = await defaultHandler.HandleAsync(owner, id, ParseVersion(request.Version), request.IsDefault.Value, cancellationToken);
         return Ok(ToResponse(resume));
     }
 

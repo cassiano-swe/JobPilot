@@ -60,21 +60,24 @@ public sealed class ResumeRepository(NpgsqlDataSource source) : IResumeRepositor
             revision.Parameters.AddWithValue("file", NpgsqlDbType.Varchar, sourceFileName);
             await revision.ExecuteNonQueryAsync(cancellationToken);
         }
-        var created = await ReadCurrentAsync(connection, transaction, owner, id, cancellationToken);
+        var created = await ReadCurrentAsync(connection, transaction, owner, id, cancellationToken)
+            ?? throw new InvalidOperationException("Created resume could not be read.");
         await transaction.CommitAsync(cancellationToken);
-        return created ?? throw new InvalidOperationException("Created resume could not be read.");
+        return created;
     }
 
     public async Task<Resume?> UpdateAsync(Guid owner, Guid id, long version, ResumeInput input, CancellationToken cancellationToken)
     {
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var current = await LockCurrentAsync(connection, transaction, owner, id, cancellationToken);
-        if (current is null) return null;
-        ValidateVersion(current.Value.Version, version);
+        var locked = await LockResumeAsync(connection, transaction, owner, id, cancellationToken);
+        if (locked is null) return null;
+        ValidateVersion(locked.Value.Version, version);
+        var currentRevision = await ReadLatestRevisionAsync(connection, transaction, id, cancellationToken)
+            ?? throw new InvalidOperationException("Locked resume revision history is missing.");
 
-        var nameChanged = !string.Equals(current.Value.Name, input.Name, StringComparison.Ordinal);
-        var textChanged = !string.Equals(current.Value.Text, input.Text, StringComparison.Ordinal);
+        var nameChanged = !string.Equals(locked.Value.Name, input.Name, StringComparison.Ordinal);
+        var textChanged = !string.Equals(currentRevision.Text, input.Text, StringComparison.Ordinal);
         if (nameChanged || textChanged)
         {
             await using (var update = new NpgsqlCommand("UPDATE resumes SET name = @name, updated_at = now(), version = version + 1 WHERE user_id = @owner AND id = @id AND version = @version AND deleted_at IS NULL", connection, transaction))
@@ -88,16 +91,17 @@ public sealed class ResumeRepository(NpgsqlDataSource source) : IResumeRepositor
                 await using var revision = new NpgsqlCommand("INSERT INTO resume_versions (id, resume_id, version_number, extracted_text, source_file_name) VALUES (@revision, @id, @nextRevision, @text, @file)", connection, transaction);
                 revision.Parameters.AddWithValue("revision", NpgsqlDbType.Uuid, Guid.NewGuid());
                 revision.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, id);
-                revision.Parameters.AddWithValue("nextRevision", NpgsqlDbType.Bigint, current.Value.RevisionNumber + 1);
+                revision.Parameters.AddWithValue("nextRevision", NpgsqlDbType.Bigint, currentRevision.RevisionNumber + 1);
                 revision.Parameters.AddWithValue("text", NpgsqlDbType.Text, input.Text!);
-                revision.Parameters.AddWithValue("file", NpgsqlDbType.Varchar, (object?)current.Value.SourceFileName ?? DBNull.Value);
+                revision.Parameters.AddWithValue("file", NpgsqlDbType.Varchar, (object?)currentRevision.SourceFileName ?? DBNull.Value);
                 if (await revision.ExecuteNonQueryAsync(cancellationToken) != 1) throw new InvalidOperationException("Resume revision was not appended.");
             }
         }
 
-        var result = await ReadCurrentAsync(connection, transaction, owner, id, cancellationToken);
+        var result = await ReadCurrentAsync(connection, transaction, owner, id, cancellationToken)
+            ?? throw new InvalidOperationException("Updated resume could not be read.");
         await transaction.CommitAsync(cancellationToken);
-        return result ?? throw new InvalidOperationException("Updated resume could not be read.");
+        return result;
     }
 
     public async Task<Resume?> SetDefaultAsync(Guid owner, Guid id, long version, bool isDefault, CancellationToken cancellationToken)
@@ -146,18 +150,19 @@ public sealed class ResumeRepository(NpgsqlDataSource source) : IResumeRepositor
             if (await target.ExecuteNonQueryAsync(cancellationToken) != 1) throw new InvalidOperationException("Locked resume default was not updated.");
         }
 
-        var result = await ReadCurrentAsync(connection, transaction, owner, id, cancellationToken);
+        var result = await ReadCurrentAsync(connection, transaction, owner, id, cancellationToken)
+            ?? throw new InvalidOperationException("Default resume could not be read.");
         await transaction.CommitAsync(cancellationToken);
-        return result ?? throw new InvalidOperationException("Default resume could not be read.");
+        return result;
     }
 
     public async Task<bool> DeleteAsync(Guid owner, Guid id, long version, CancellationToken cancellationToken)
     {
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var current = await LockCurrentAsync(connection, transaction, owner, id, cancellationToken);
-        if (current is null) return false;
-        ValidateVersion(current.Value.Version, version);
+        var locked = await LockResumeAsync(connection, transaction, owner, id, cancellationToken);
+        if (locked is null) return false;
+        ValidateVersion(locked.Value.Version, version);
         await using (var command = new NpgsqlCommand("UPDATE resumes SET deleted_at = now(), updated_at = now(), version = version + 1 WHERE user_id = @owner AND id = @id AND version = @version AND deleted_at IS NULL", connection, transaction))
         {
             AddWriteIdentity(command, owner, id, version);
@@ -167,23 +172,25 @@ public sealed class ResumeRepository(NpgsqlDataSource source) : IResumeRepositor
         return true;
     }
 
-    private static async Task<CurrentState?> LockCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid id, CancellationToken cancellationToken)
+    private static async Task<LockedResume?> LockResumeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid id, CancellationToken cancellationToken)
     {
-        const string sql = """
-            SELECT r.version, r.name, rv.version_number, rv.extracted_text, rv.source_file_name
-            FROM resumes r
-            JOIN LATERAL (
-                SELECT version_number, extracted_text, source_file_name FROM resume_versions
-                WHERE resume_id = r.id ORDER BY version_number DESC LIMIT 1
-            ) rv ON true
-            WHERE r.user_id = @owner AND r.id = @id AND r.deleted_at IS NULL
-            FOR UPDATE OF r
-            """;
+        const string sql = "SELECT version, name FROM resumes WHERE user_id = @owner AND id = @id AND deleted_at IS NULL FOR UPDATE";
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         AddIdentity(command, owner, id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4))
+            ? new(reader.GetInt64(0), reader.GetString(1))
+            : null;
+    }
+
+    private static async Task<LatestRevision?> ReadLatestRevisionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
+    {
+        const string sql = "SELECT version_number, extracted_text, source_file_name FROM resume_versions WHERE resume_id = @id ORDER BY version_number DESC LIMIT 1";
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("id", NpgsqlDbType.Uuid, id);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2))
             : null;
     }
 
@@ -221,5 +228,6 @@ public sealed class ResumeRepository(NpgsqlDataSource source) : IResumeRepositor
         command.Parameters.AddWithValue("version", NpgsqlDbType.Bigint, version);
     }
 
-    private readonly record struct CurrentState(long Version, string Name, long RevisionNumber, string Text, string? SourceFileName);
+    private readonly record struct LockedResume(long Version, string Name);
+    private readonly record struct LatestRevision(long RevisionNumber, string Text, string? SourceFileName);
 }

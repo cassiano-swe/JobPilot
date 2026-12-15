@@ -8,49 +8,52 @@ namespace JobPilot.Infrastructure.Documents;
 
 public sealed class PdfTextExtractor : IPdfTextExtractor
 {
-    private readonly SemaphoreSlim parseSlots = new(2, 2);
+    private readonly SemaphoreSlim extractionSlots = new(2, 2);
 
     public async Task<string> ExtractAsync(Stream content, CancellationToken cancellationToken)
     {
-        var bytes = await ReadBoundedAsync(content, cancellationToken);
-        if (bytes.Length < 5 || !bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8))
-            throw new InvalidResumeDocumentException();
-
-        await parseSlots.WaitAsync(cancellationToken);
+        await extractionSlots.WaitAsync(cancellationToken);
         try
         {
-            using var document = PdfDocument.Open(bytes);
-            if (document.NumberOfPages > ResumeDocumentLimits.MaximumPages)
-                throw new InvalidResumeDocumentException($"PDF documents may contain at most {ResumeDocumentLimits.MaximumPages} pages.");
+            var bytes = await ReadBoundedAsync(content, cancellationToken);
+            if (bytes.Length < 5 || !bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8))
+                throw new InvalidResumeDocumentException();
 
-            var result = new StringBuilder();
-            foreach (var page in document.GetPages())
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var text = page.Text;
-                if (result.Length > 0 && text.Length > 0) result.AppendLine();
-                if (result.Length + text.Length > ResumeValidator.MaximumTextLength)
-                    throw new InvalidResumeDocumentException($"Extracted text may contain at most {ResumeValidator.MaximumTextLength} characters.");
-                result.Append(text);
-            }
+                using var document = PdfDocument.Open(bytes);
+                if (document.NumberOfPages > ResumeDocumentLimits.MaximumPages)
+                    throw new InvalidResumeDocumentException($"PDF documents may contain at most {ResumeDocumentLimits.MaximumPages} pages.");
 
-            return result.ToString().Trim();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (InvalidResumeDocumentException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            throw new InvalidResumeDocumentException();
+                var result = new StringBuilder();
+                foreach (var page in document.GetPages())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var text = page.Text;
+                    if (result.Length > 0 && text.Length > 0) result.AppendLine();
+                    if (result.Length + text.Length > ResumeValidator.MaximumTextLength)
+                        throw new InvalidResumeDocumentException($"Extracted text may contain at most {ResumeValidator.MaximumTextLength} characters.");
+                    result.Append(text);
+                }
+
+                return result.ToString().Trim();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (InvalidResumeDocumentException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                throw new InvalidResumeDocumentException();
+            }
         }
         finally
         {
-            parseSlots.Release();
+            extractionSlots.Release();
         }
     }
 

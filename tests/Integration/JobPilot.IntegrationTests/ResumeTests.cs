@@ -130,6 +130,11 @@ public sealed class ResumeTests
             Assert.Equal("2", json.RootElement.GetProperty("version").GetString());
             Assert.Equal("1", json.RootElement.GetProperty("currentRevisionNumber").GetString());
         }
+        await AssertProblemAsync(await scenario.Owner.PutAsJsonAsync($"/api/resumes/{first.Id}/default", new { version = "2" }), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        await AssertProblemAsync(await scenario.Owner.PutAsJsonAsync($"/api/resumes/{first.Id}/default", new { version = "2", isDefault = (bool?)null }), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        var unchangedDefault = await scenario.Owner.GetFromJsonAsync<JsonElement>($"/api/resumes/{first.Id}");
+        Assert.True(unchangedDefault.GetProperty("isDefault").GetBoolean());
+        Assert.Equal("2", unchangedDefault.GetProperty("version").GetString());
         await AssertProblemAsync(await scenario.Other.PutAsJsonAsync($"/api/resumes/{first.Id}/default", new { version = "2", isDefault = false }), HttpStatusCode.NotFound, "RESOURCE_NOT_FOUND");
         await AssertProblemAsync(await scenario.Owner.PutAsJsonAsync($"/api/resumes/{first.Id}/default", new { version = "1", isDefault = false }), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
 

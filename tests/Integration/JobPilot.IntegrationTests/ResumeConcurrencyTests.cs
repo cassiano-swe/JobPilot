@@ -153,4 +153,60 @@ public sealed class ResumeConcurrencyTests
         count.Parameters.AddWithValue("id", resume.Id);
         Assert.Equal(1L, await count.ExecuteScalarAsync());
     }
+
+    [Fact]
+    public async Task WaitingUpdate_ReadsLatestRevisionAfterParentLockIsReleased()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var observer = NpgsqlDataSource.Create(database.GetConnectionString());
+        await DatabaseMigrations.ApplyAllAsync(observer);
+        var owner = Guid.NewGuid();
+        await new UserRepository(observer).CreateAsync(User.Reconstitute(owner, "Owner", "resume-waiting-revision@example.test", "hash", true), default);
+        var appName = $"resume-wait-{Guid.NewGuid():N}";
+        var builder = new NpgsqlConnectionStringBuilder(database.GetConnectionString()) { ApplicationName = appName, Pooling = false };
+        await using var source = NpgsqlDataSource.Create(builder.ConnectionString);
+        var repository = new ResumeRepository(source);
+        var resume = await repository.CreateAsync(owner, new("Initial", "initial"), "resume.pdf", default);
+
+        await using var blocker = await observer.OpenConnectionAsync();
+        await using var transaction = await blocker.BeginTransactionAsync();
+        await using (var parent = new NpgsqlCommand("UPDATE resumes SET name = 'First', version = 2, updated_at = now() WHERE id = @id", blocker, transaction))
+        {
+            parent.Parameters.AddWithValue("id", resume.Id);
+            Assert.Equal(1, await parent.ExecuteNonQueryAsync());
+        }
+        await using (var revision = new NpgsqlCommand("INSERT INTO resume_versions (id, resume_id, version_number, extracted_text, source_file_name) VALUES (@revision, @id, 2, 'first', 'resume.pdf')", blocker, transaction))
+        {
+            revision.Parameters.AddWithValue("revision", Guid.NewGuid());
+            revision.Parameters.AddWithValue("id", resume.Id);
+            Assert.Equal(1, await revision.ExecuteNonQueryAsync());
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var waitingUpdate = repository.UpdateAsync(owner, resume.Id, 2, new("Second", "second"), timeout.Token);
+        await using var waiting = observer.CreateCommand("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = @app AND @blocker = ANY(pg_blocking_pids(pid)))");
+        waiting.Parameters.AddWithValue("app", appName);
+        waiting.Parameters.AddWithValue("blocker", blocker.ProcessID);
+        while (!(bool)(await waiting.ExecuteScalarAsync(timeout.Token))!)
+        {
+            if (waitingUpdate.IsCompleted) await waitingUpdate;
+            await Task.Delay(20, timeout.Token);
+        }
+
+        await transaction.CommitAsync(timeout.Token);
+        var updated = await waitingUpdate.WaitAsync(timeout.Token);
+
+        Assert.NotNull(updated);
+        Assert.Equal(3, updated.Version);
+        Assert.Equal(3, updated.CurrentRevisionNumber);
+        Assert.Equal("Second", updated.Name);
+        Assert.Equal("second", updated.Text);
+        await using var history = observer.CreateCommand("SELECT array_agg(version_number ORDER BY version_number), array_agg(extracted_text ORDER BY version_number) FROM resume_versions WHERE resume_id = @id");
+        history.Parameters.AddWithValue("id", resume.Id);
+        await using var reader = await history.ExecuteReaderAsync(timeout.Token);
+        Assert.True(await reader.ReadAsync(timeout.Token));
+        Assert.Equal([1L, 2L, 3L], reader.GetFieldValue<long[]>(0));
+        Assert.Equal(["initial", "first", "second"], reader.GetFieldValue<string[]>(1));
+    }
 }

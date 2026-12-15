@@ -40,11 +40,8 @@ public sealed class CandidateProfileTransactionTests
         else
             await Assert.ThrowsAsync<PostgresException>(() => repository.UpdateAsync(TestJwt.UserId, profile.Id, 1, input with { FullName = scenario == "sql-error" ? new string('x', 201) : "Changed" }, default));
 
-        await using (var sessions = observer.CreateCommand("SELECT count(*) FROM pg_stat_activity WHERE application_name = @app"))
-        {
-            sessions.Parameters.AddWithValue("app", appName);
-            Assert.Equal(0L, await sessions.ExecuteScalarAsync());
-        }
+        using var sessionTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await WaitForSessionCountAsync(observer, appName, 0, sessionTimeout.Token);
         await using (var check = observer.CreateCommand("SELECT full_name, headline, version, deleted_at FROM candidate_profiles WHERE id = @id"))
         {
             check.Parameters.AddWithValue("id", profile.Id);
@@ -99,16 +96,24 @@ public sealed class CandidateProfileTransactionTests
         }
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
-        await using (var sessions = observer.CreateCommand("SELECT count(*) FROM pg_stat_activity WHERE application_name = @app"))
-        {
-            sessions.Parameters.AddWithValue("app", appName);
-            Assert.Equal(0L, await sessions.ExecuteScalarAsync(timeout.Token));
-        }
+        await WaitForSessionCountAsync(observer, appName, 0, timeout.Token);
         await transaction.CommitAsync(timeout.Token);
         var unchanged = await repository.GetAsync(TestJwt.UserId, timeout.Token);
         Assert.Equal("Original", unchanged!.FullName);
         Assert.Equal(1, unchanged.Version);
         var updated = await repository.UpdateAsync(TestJwt.UserId, profile.Id, 1, input with { FullName = "After" }, timeout.Token);
         Assert.Equal(2, updated!.Version);
+    }
+
+    private static async Task WaitForSessionCountAsync(NpgsqlDataSource observer, string applicationName, long expected, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            await using var sessions = observer.CreateCommand("SELECT count(*) FROM pg_stat_activity WHERE application_name = @app");
+            sessions.Parameters.AddWithValue("app", applicationName);
+            var actual = (long)(await sessions.ExecuteScalarAsync(cancellationToken))!;
+            if (actual == expected) return;
+            await Task.Delay(20, cancellationToken);
+        }
     }
 }

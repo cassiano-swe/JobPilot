@@ -8,7 +8,7 @@ CP00, CP01, TECH-001, TECH-002 and CP01-R01 are merged. CP02 is next; TEMPLATE-0
 | TECH-002 | Global optimistic concurrency control — merged (PR #8) | TECH-001 |
 | CP01-R01 | Candidate profile quality improvement — merged (PR #9) | TECH-002 |
 | CP02 | Resume management — next | CP01-R01 |
-| CP03 | Search profiles | CP01-R01 |
+| CP03 | Search profiles | CP01-R01, CP02 |
 | CP04 | Greenhouse discovery | CP03 |
 | CP05 | LinkedIn alert import | CP04 |
 | CP06 | Background jobs | CP04 |
@@ -18,6 +18,7 @@ CP00, CP01, TECH-001, TECH-002 and CP01-R01 are merged. CP02 is next; TEMPLATE-0
 | CP10 | Application tracking | CP09 |
 | CP11 | Angular frontend | CP01–10 |
 | CP12 | Release validation | CP00–11 |
+| SEC-001 | Isolate public PDF parsing | CP02; before public upload |
 | TEMPLATE-001 | SuperApp evolution — deferred, non-blocking | CP01-R01; explicit owner reactivation |
 | LEGAL-001 | Decide licensing | Owner approval |
 
@@ -38,3 +39,6 @@ Priority: High. Status: Merged (PR #8). Follow docs/specifications/TECH-002-opti
 
 ## TEMPLATE-001 — SuperApp evolution
 Deferred by owner on 2026-12-14; no target date. Does not block CP02, CP03 or subsequent JobPilot checkpoints. Skip until explicitly reactivated by the owner. Continue recording reusable patterns in PROGRESS.md. Before template promotion, add pooling-enabled rollback/reuse coverage (MaxPoolSize=1) and review documented pre-commit fault-injection limitations. Follow docs/specifications/TEMPLATE-001-superapp-evolution.md; separate authorization and PR required. No automatic cross-repository edits.
+
+## SEC-001 — Isolate public PDF parsing
+Required before Resume upload is exposed to untrusted public users; does not block CP02 in its current provisioned development scope. Move parsing to a separately killable worker/process with OS CPU and memory limits, a hard timeout and bounded queue/concurrency. Preserve the existing byte, page and extracted-text limits. Requires an owner-reviewed design and PR before public exposure.
