@@ -1,5 +1,5 @@
 # CP02 — resume-management
-Dependencies: see BACKLOG.md.
+Status: merged (PR #11). Dependencies: see BACKLOG.md. CP03 is next.
 ## Scope and HTTP contract
 POST/GET /api/resumes; GET/PUT/DELETE by id; PDF max proposed 10 MiB, bounded extraction, correction, discard original.
 ## Implementation
