@@ -77,7 +77,7 @@ Branch: `feature/cp01-r01-candidate-profile-quality`; status: merged (PR #9). TE
 
 ## CP02 — Resume management
 
-Branch: `feature/cp02-resume-management`; status: in review. CP01-R01 merge commit `79351e0` and clean `main` were verified before branching. TEMPLATE-001 was explicitly deferred by the Product Owner and did not block this checkpoint. No SuperApp or Angular business-component changes were made; LEGAL-001 remains pending and LICENSE is unchanged.
+Branch: `feature/cp02-resume-management`; status: merged (PR #11). CP01-R01 merge commit `79351e0` and clean `main` were verified before branching. TEMPLATE-001 was explicitly deferred by the Product Owner and did not block this checkpoint. No SuperApp or Angular business-component changes were made; LEGAL-001 remains pending and LICENSE is unchanged.
 
 - Added authenticated, owner-scoped `POST/GET /api/resumes`, paginated list, and `GET/PUT/DELETE /api/resumes/{id}` endpoints with explicit HTTP DTOs and action-focused direct handlers. Uploads are multipart PDF with a 10 MiB file limit, 200-page and 200,000-character extraction limits. PdfPig 0.1.16 performs local extraction; its package metadata declares Apache-2.0. Original PDF bytes are discarded. Malformed, unsupported and textless documents produce safe traceable errors.
 - Migration 008 adds soft-deleted, positive-version `resumes` and immutable `resume_versions`. Multiple active resumes per owner are intentional, so active-only uniqueness does not apply. Corrections lock the active owner/id row, validate the decimal-string expected version, atomically increment it and append a revision. Restrictive user/resume FKs retain history and prevent physical cascades; deleted parents hide their revisions from ordinary access.
@@ -112,4 +112,7 @@ Next: independent technical re-review of PR #11, then Product Owner approval and
 - `npm ci --cache /tmp/jobpilot-npm-cache`, `npm run build`, and `npm test -- --watch=false --browsers=ChromeHeadless` passed; all 18 Angular tests passed. npm still reports the existing 20 audit findings (18 moderate, one high and one critical). Scoped formatter verification for all changed C# files and `git diff --check` passed.
 - Fresh isolated Compose project `jobpilot-cp02-rereview` built successfully; PostgreSQL, both APIs and web reached healthy status. Migrations 004–009 applied successfully to its fresh volume. The stack remains running for inspection.
 
-Next: publish these corrections to PR #11, obtain green backend/frontend CI and request another independent technical re-review. Owner approval and merge remain required.
+### CP02 completion — 2026-12-15
+
+- PR #11 merged into main following independent static review of `45c0a3e4`; all four backend/frontend checks succeeded (runs 49609210321 and 49609191090). Reviewer recommended approval for trusted development scope and did not independently execute tests. Preserve the reported 127 .NET and 18 Angular tests and Compose evidence above.
+- CP03 is next. Follow its approved resume association, atomic deactivation and concurrency requirements. TEMPLATE-001 remains deferred; SEC-001 gates public untrusted PDF uploads; LEGAL-001 remains pending. PR #10 is superseded by the incorporated deferral and this documentation reconciliation; owner will close it.
