@@ -19,6 +19,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
                 ResourceNotFoundException => (StatusCodes.Status404NotFound, (string?)null, "Resource not found", (string?)null),
                 CandidateProfileAlreadyExistsException => (StatusCodes.Status409Conflict, (string?)null, "Candidate profile already exists", (string?)null),
                 OptimisticConcurrencyException => (StatusCodes.Status409Conflict, "about:blank", "Concurrency conflict", "The resource has been modified by another operation. Refresh the resource and try again."),
+                InvalidResumeDocumentException => (StatusCodes.Status400BadRequest, "about:blank", "Invalid resume document", exception.Message),
+                ResumeTextRequiredException => (StatusCodes.Status422UnprocessableEntity, "about:blank", "Resume text required", exception.Message),
                 ValidationException => (StatusCodes.Status400BadRequest, "about:blank", "Validation failed", ""),
                 _ => (StatusCodes.Status500InternalServerError, "about:blank", "An unexpected error occurred", "An unexpected error occurred.")
             };
@@ -36,6 +38,8 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             if (exception is ResourceNotFoundException) problem.Extensions["errorCode"] = "RESOURCE_NOT_FOUND";
             if (exception is CandidateProfileAlreadyExistsException) problem.Extensions["errorCode"] = "CANDIDATE_PROFILE_ALREADY_EXISTS";
             if (exception is OptimisticConcurrencyException) problem.Extensions["errorCode"] = "CONCURRENCY_CONFLICT";
+            if (exception is InvalidResumeDocumentException) problem.Extensions["errorCode"] = "INVALID_RESUME_DOCUMENT";
+            if (exception is ResumeTextRequiredException) problem.Extensions["errorCode"] = "RESUME_TEXT_REQUIRED";
             context.Response.Clear();
             context.Response.StatusCode = status;
             if (problem is ValidationProblemDetails validationProblem)
