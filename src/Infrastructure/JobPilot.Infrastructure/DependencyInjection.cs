@@ -14,6 +14,13 @@ using JobPilot.Application.UseCases.Resumes.List;
 using JobPilot.Application.UseCases.Resumes.Update;
 using JobPilot.Infrastructure.Documents;
 using JobPilot.Infrastructure.Persistence.Repositories;
+using JobPilot.Application.UseCases.SearchProfiles;
+using JobPilot.Application.UseCases.SearchProfiles.Active;
+using JobPilot.Application.UseCases.SearchProfiles.Create;
+using JobPilot.Application.UseCases.SearchProfiles.Delete;
+using JobPilot.Application.UseCases.SearchProfiles.Get;
+using JobPilot.Application.UseCases.SearchProfiles.List;
+using JobPilot.Application.UseCases.SearchProfiles.Update;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -29,6 +36,7 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICandidateProfileRepository, CandidateProfileRepository>();
         services.AddScoped<IResumeRepository, ResumeRepository>();
+        services.AddScoped<ISearchProfileRepository, SearchProfileRepository>();
         services.AddSingleton<IPdfTextExtractor, PdfTextExtractor>();
         services.AddScoped<CandidateProfileValidator>();
         services.AddScoped<CreateCandidateProfileHandler>();
@@ -42,6 +50,13 @@ public static class DependencyInjection
         services.AddScoped<UpdateResumeHandler>();
         services.AddScoped<SetResumeDefaultHandler>();
         services.AddScoped<DeleteResumeHandler>();
+        services.AddScoped<SearchProfileValidator>();
+        services.AddScoped<CreateSearchProfileHandler>();
+        services.AddScoped<GetSearchProfileHandler>();
+        services.AddScoped<ListSearchProfilesHandler>();
+        services.AddScoped<UpdateSearchProfileHandler>();
+        services.AddScoped<SetSearchProfileActiveHandler>();
+        services.AddScoped<DeleteSearchProfileHandler>();
         return services;
     }
 }
