@@ -119,7 +119,7 @@ Next: independent technical re-review of PR #11, then Product Owner approval and
 
 ## CP03 — Search profiles
 
-Branch: `feature/cp03-search-profiles`; status: ready for owner review. CP02 merge commit `e8de04e` and the subsequent readiness documentation on clean `main` were verified before branching. TEMPLATE-001 remains explicitly deferred and non-blocking. No SuperApp, licensing, discovery, matching, submission, or Angular business-component work was introduced.
+Branch: `feature/cp03-search-profiles`; status: in review (PR #13). CP02 merge commit `e8de04e` and the subsequent readiness documentation on clean `main` were verified before branching. TEMPLATE-001 remains explicitly deferred and non-blocking. No SuperApp, licensing, discovery, matching, submission, or Angular business-component work was introduced.
 
 - Added authenticated owner-scoped paginated CRUD for `/api/search-profiles` plus explicit activation/deactivation. The HTTP boundary uses explicit DTOs and decimal-string versions. The finalized criteria contract bounds normalized titles, skills, location, score, posting age, and the optional complete currency/period salary tuple. Inactive management records remain visible; soft-deleted records do not.
 - Migration 010 adds positive-version, soft-deleted Search Profiles. A composite restrictive Resume/owner FK prevents cross-owner relationships, bounded varchar arrays and database checks enforce structural ranges, and multiple profiles may intentionally share a Resume or identical criteria. Creation always requires an explicit active Resume; the backend never substitutes the optional default.
