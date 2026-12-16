@@ -7,8 +7,10 @@ export class ApiConfig {
   isProtectedBusinessUrl(value: string): boolean {
     const profile = this.endpoint(environment.businessApiUrl, 'api/candidate-profile');
     const resumes = this.endpoint(environment.businessApiUrl, 'api/resumes');
+    const searchProfiles = this.endpoint(environment.businessApiUrl, 'api/search-profiles');
     return value === profile || value.startsWith(profile + '?') ||
-      value === resumes || value.startsWith(resumes + '?') || value.startsWith(resumes + '/');
+      value === resumes || value.startsWith(resumes + '?') || value.startsWith(resumes + '/') ||
+      value === searchProfiles || value.startsWith(searchProfiles + '?') || value.startsWith(searchProfiles + '/');
   }
 
   private endpoint(base: string, path: string): string {

@@ -138,6 +138,10 @@ describe('Authentication', () => {
       ['POST', '/business-api/api/resumes'],
       ['PUT', '/business-api/api/resumes/00000000-0000-0000-0000-000000000001'],
       ['DELETE', '/business-api/api/resumes/00000000-0000-0000-0000-000000000001?version=1'],
+      ['GET', '/business-api/api/search-profiles?limit=50&offset=0'],
+      ['POST', '/business-api/api/search-profiles'],
+      ['PUT', '/business-api/api/search-profiles/00000000-0000-0000-0000-000000000001/active'],
+      ['DELETE', '/business-api/api/search-profiles/00000000-0000-0000-0000-000000000001?version=1'],
     ]) {
       client.request(method, url).subscribe();
       const resumeRequest = http.expectOne({ method, url });
@@ -151,8 +155,13 @@ describe('Authentication', () => {
     expect(config.isProtectedBusinessUrl('/business-api/api/resumes?limit=1')).toBeTrue();
     expect(config.isProtectedBusinessUrl('/business-api/api/resumes/id/default')).toBeTrue();
     expect(config.isProtectedBusinessUrl('/business-api/api/resumes-other')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('/business-api/api/search-profiles')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/search-profiles?limit=1')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/search-profiles/id/active')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/search-profiles-other')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/candidate-profile')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/resumes')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/search-profiles')).toBeFalse();
   });
 
   it('omits credentials on an expired session before its timer runs', () => {

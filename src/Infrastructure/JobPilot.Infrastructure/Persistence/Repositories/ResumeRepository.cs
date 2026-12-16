@@ -160,9 +160,25 @@ public sealed class ResumeRepository(NpgsqlDataSource source) : IResumeRepositor
     {
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var ownerLock = new NpgsqlCommand("SELECT id FROM users WHERE id = @owner FOR UPDATE", connection, transaction))
+        {
+            ownerLock.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
+            if (await ownerLock.ExecuteScalarAsync(cancellationToken) is null) return false;
+        }
         var locked = await LockResumeAsync(connection, transaction, owner, id, cancellationToken);
         if (locked is null) return false;
         ValidateVersion(locked.Value.Version, version);
+        await using (var profileLocks = new NpgsqlCommand("SELECT id FROM search_profiles WHERE user_id = @owner AND resume_id = @id AND is_active AND deleted_at IS NULL ORDER BY id FOR UPDATE", connection, transaction))
+        {
+            AddIdentity(profileLocks, owner, id);
+            await using var reader = await profileLocks.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) { }
+        }
+        await using (var profiles = new NpgsqlCommand("UPDATE search_profiles SET is_active = FALSE, version = version + 1, updated_at = now() WHERE user_id = @owner AND resume_id = @id AND is_active AND deleted_at IS NULL", connection, transaction))
+        {
+            AddIdentity(profiles, owner, id);
+            await profiles.ExecuteNonQueryAsync(cancellationToken);
+        }
         await using (var command = new NpgsqlCommand("UPDATE resumes SET deleted_at = now(), updated_at = now(), version = version + 1 WHERE user_id = @owner AND id = @id AND version = @version AND deleted_at IS NULL", connection, transaction))
         {
             AddWriteIdentity(command, owner, id, version);
