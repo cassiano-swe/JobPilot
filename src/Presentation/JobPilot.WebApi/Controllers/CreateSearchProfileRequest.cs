@@ -5,10 +5,10 @@ public sealed record CreateSearchProfileRequest(
     IReadOnlyList<string>? TargetTitles,
     IReadOnlyList<string>? RequiredSkills,
     string? Location,
-    bool RemoteOnly,
+    bool? RemoteOnly,
     decimal? MinimumSalary,
     string? SalaryCurrency,
     string? SalaryPeriod,
-    int MinimumScore,
+    int? MinimumScore,
     int MaximumAgeDays,
     bool? IsActive);

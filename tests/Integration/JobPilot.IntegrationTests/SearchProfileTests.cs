@@ -1,12 +1,64 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace JobPilot.IntegrationTests;
 
 public sealed class SearchProfileTests
 {
+    [Theory]
+    [InlineData("remoteOnly", false)]
+    [InlineData("remoteOnly", true)]
+    [InlineData("minimumScore", false)]
+    [InlineData("minimumScore", true)]
+    public async Task CreateAndUpdate_MissingOrNullRequiredCriteria_RejectWithoutMutation(string field, bool explicitNull)
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var resume = await CreateResumeAsync(scenario.Owner, "Primary");
+        var create = JsonSerializer.SerializeToNode(Request(resume.Id))!.AsObject();
+        if (explicitNull) create[field] = null;
+        else create.Remove(field);
+
+        await AssertProblemAsync(await scenario.Owner.PostAsJsonAsync("/api/search-profiles", create), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        Assert.Empty((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/search-profiles")).EnumerateArray());
+
+        var profile = await CreateProfileAsync(scenario.Owner, resume.Id, "Original", true);
+        var update = JsonSerializer.SerializeToNode(Update("1", resume.Id, "Changed"))!.AsObject();
+        if (explicitNull) update[field] = null;
+        else update.Remove(field);
+
+        await AssertProblemAsync(await scenario.Owner.PutAsJsonAsync($"/api/search-profiles/{profile.Id}", update), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        var after = await scenario.Owner.GetFromJsonAsync<JsonElement>($"/api/search-profiles/{profile.Id}");
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(profile.Json.GetRawText()), JsonNode.Parse(after.GetRawText())));
+    }
+
+    [Fact]
+    public async Task CreateAndUpdate_ExplicitFalseAndZero_AreAccepted()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var resume = await CreateResumeAsync(scenario.Owner, "Primary");
+        var create = JsonSerializer.SerializeToNode(Request(resume.Id))!.AsObject();
+        create["remoteOnly"] = false;
+        create["minimumScore"] = 0;
+        var created = await scenario.Owner.PostAsJsonAsync("/api/search-profiles", create);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var profile = await created.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(profile.GetProperty("remoteOnly").GetBoolean());
+        Assert.Equal(0, profile.GetProperty("minimumScore").GetInt32());
+
+        var update = JsonSerializer.SerializeToNode(Update("1", resume.Id, "Changed"))!.AsObject();
+        update["remoteOnly"] = false;
+        update["minimumScore"] = 0;
+        var updated = await scenario.Owner.PutAsJsonAsync($"/api/search-profiles/{profile.GetProperty("id").GetGuid()}", update);
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var result = await updated.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(result.GetProperty("remoteOnly").GetBoolean());
+        Assert.Equal(0, result.GetProperty("minimumScore").GetInt32());
+        Assert.Equal("Changed", result.GetProperty("targetTitles")[0].GetString());
+    }
+
     [Fact]
     public async Task CrudValidationOwnershipPaginationAndConcurrency_AreEnforced()
     {

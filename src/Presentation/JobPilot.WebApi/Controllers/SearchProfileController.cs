@@ -99,12 +99,18 @@ public sealed class SearchProfileController(
     }
 
     private static SearchProfileInput ToInput(CreateSearchProfileRequest request) => new(
-        request.ResumeId, request.TargetTitles, request.RequiredSkills, request.Location, request.RemoteOnly,
-        request.MinimumSalary, request.SalaryCurrency, request.SalaryPeriod, request.MinimumScore, request.MaximumAgeDays);
+        request.ResumeId, request.TargetTitles, request.RequiredSkills, request.Location, RequireRemoteOnly(request.RemoteOnly),
+        request.MinimumSalary, request.SalaryCurrency, request.SalaryPeriod, RequireMinimumScore(request.MinimumScore), request.MaximumAgeDays);
 
     private static SearchProfileInput ToInput(UpdateSearchProfileRequest request) => new(
-        request.ResumeId, request.TargetTitles, request.RequiredSkills, request.Location, request.RemoteOnly,
-        request.MinimumSalary, request.SalaryCurrency, request.SalaryPeriod, request.MinimumScore, request.MaximumAgeDays);
+        request.ResumeId, request.TargetTitles, request.RequiredSkills, request.Location, RequireRemoteOnly(request.RemoteOnly),
+        request.MinimumSalary, request.SalaryCurrency, request.SalaryPeriod, RequireMinimumScore(request.MinimumScore), request.MaximumAgeDays);
+
+    private static bool RequireRemoteOnly(bool? value) => value
+        ?? throw new ValidationException([new ValidationFailure("remoteOnly", "An explicit remote-only value is required.")]);
+
+    private static int RequireMinimumScore(int? value) => value
+        ?? throw new ValidationException([new ValidationFailure("minimumScore", "An explicit minimum score is required.")]);
 
     private static SearchProfileResponse ToResponse(SearchProfile profile) => new(
         profile.Id, profile.Version.ToString(CultureInfo.InvariantCulture), profile.ResumeId, profile.TargetTitles,
