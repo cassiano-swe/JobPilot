@@ -21,15 +21,37 @@ services:
       dockerfile: docker/Dockerfile.api
       args:
         API_PROJECT: JobPilot.WebApi
-    environment: &api-environment
-      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB};Username=${POSTGRES_USER:?Set POSTGRES_USER};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
-      Jwt__Issuer: ${JWT_ISSUER:?Set JWT_ISSUER}
-      Jwt__Audience: ${JWT_AUDIENCE:?Set JWT_AUDIENCE}
-      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY}
-      Jwt__AccessTokenLifetimeSeconds: ${JWT_ACCESS_TOKEN_LIFETIME_SECONDS:-1800}
-      Cors__Origins__0: http://localhost:4200
+    environment:
+      <<: &api-environment
+        ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+        ASPNETCORE_URLS: http://+:8080
+        ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB};Username=${POSTGRES_USER:?Set POSTGRES_USER};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+        Jwt__Issuer: ${JWT_ISSUER:?Set JWT_ISSUER}
+        Jwt__Audience: ${JWT_AUDIENCE:?Set JWT_AUDIENCE}
+        Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY}
+        Jwt__AccessTokenLifetimeSeconds: ${JWT_ACCESS_TOKEN_LIFETIME_SECONDS:-1800}
+        Cors__Origins__0: http://localhost:4200
+      # Unset board variables are omitted; never supply empty board tokens.
+      Greenhouse__AuthorizedBoards__0:
+      Greenhouse__AuthorizedBoards__1:
+      Greenhouse__AuthorizedBoards__2:
+      Greenhouse__AuthorizedBoards__3:
+      Greenhouse__AuthorizedBoards__4:
+      Greenhouse__AuthorizedBoards__5:
+      Greenhouse__AuthorizedBoards__6:
+      Greenhouse__AuthorizedBoards__7:
+      Greenhouse__AuthorizedBoards__8:
+      Greenhouse__AuthorizedBoards__9:
+      Greenhouse__AuthorizedBoards__10:
+      Greenhouse__AuthorizedBoards__11:
+      Greenhouse__AuthorizedBoards__12:
+      Greenhouse__AuthorizedBoards__13:
+      Greenhouse__AuthorizedBoards__14:
+      Greenhouse__AuthorizedBoards__15:
+      Greenhouse__AuthorizedBoards__16:
+      Greenhouse__AuthorizedBoards__17:
+      Greenhouse__AuthorizedBoards__18:
+      Greenhouse__AuthorizedBoards__19:
     ports:
       - "127.0.0.1:5101:8080"
     depends_on:

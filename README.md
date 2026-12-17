@@ -110,7 +110,7 @@ The Web API validates JWTs and applies an authentication fallback policy to new 
 
 `/login` is public and `/dashboard` is private. The root and unknown paths lead to the dashboard for an active session or to sign-in otherwise. The frontend keeps the access token in memory, so a full reload requires a new login. An expired session returns to sign-in even when idle. Sign-out clears the local session. An issued JWT remains usable until server-side expiration.
 
-The interceptor sends access tokens only to the configured same-origin Candidate Profile, Resume, and Search Profile API routes. Its exact-path and child-path matching is covered by tests so similarly prefixed and external URLs do not receive credentials.
+The interceptor sends access tokens only to the configured same-origin Candidate Profile, Resume, Search Profile, Jobs, and Job Discovery API routes. Its exact-path and child-path matching is covered by tests so similarly prefixed and external URLs do not receive credentials.
 
 ## Tests
 
@@ -141,3 +141,30 @@ Apply migrations through 010. Authenticated `POST /api/search-profiles` requires
 `GET /api/search-profiles?limit=50&offset=0` returns owned non-deleted profiles, including inactive profiles, with a 1–100 limit and nonnegative offset. `GET /api/search-profiles/{id}` returns one owned profile. `PUT /api/search-profiles/{id}` replaces criteria and the explicit Resume association and requires the decimal-string `version`. `PUT /api/search-profiles/{id}/active` accepts `{"version":"2","isActive":true}` or `false`; activation requires that the retained Resume is still active. `DELETE /api/search-profiles/{id}?version=3` soft-deletes the profile. Resume deletion atomically deactivates all linked active profiles and increments their versions while retaining their Resume identities. Reassign explicitly before reactivation; no default substitution or automatic reactivation occurs. Missing, deleted, wrong-owner, or unavailable Resume identities return the same 404, and stale profile writes return 409.
 
 Both POST and full-replacement PUT require explicit non-null `remoteOnly` and `minimumScore` values. `false` and `0` are valid; omission or `null` returns 400 without changing stored profiles.
+
+## Greenhouse job discovery (CP04)
+
+Apply pending migrations through 012 in order (011 and 012 if the database is already at 010). Discovery and listing require a JobPilot access token. No Greenhouse account or API key is required for public job-board reads, but live calls require separately confirmed authorization for each board. The default configuration is empty and makes no external calls.
+
+### Configure boards
+
+For Docker Compose, add only approved board tokens to the ignored local `.env` file. For example, the following commented entries illustrate the syntax; replace the placeholders and uncomment only the entries you have approval to use.
+
+```dotenv
+# Greenhouse__AuthorizedBoards__0=replace-with-authorized-board-token
+# Greenhouse__AuthorizedBoards__1=replace-with-another-authorized-board-token
+```
+
+Compose forwards these optional variables (indices 0–19) only to the business API. Leave unused variables absent, not empty; remove or unset them to disable discovery. Use consecutive indices starting at zero, unique board tokens (case-insensitive), and at most 20 entries. Tokens must contain only ASCII letters, digits, underscores or hyphens, with a maximum of 100 characters; do not supply full URLs. Restart the API with `docker compose up -d --build --wait` after configuration changes.
+
+For a host-run business API, export the same indexed variables in its terminal before starting it (or set the equivalent `Greenhouse:AuthorizedBoards` JSON array in trusted local .NET configuration). The Compose `.env` is not automatically loaded by host-run .NET. Avoid defining the board list in multiple configuration sources; remove all configured values to restore the empty default.
+
+### Run and verify
+
+1. Start the stack and apply the pending migrations using the commands above. Sign in using the Identity API at `http://localhost:5102/swagger` and obtain an access token.
+2. Open the business API Swagger at `http://localhost:5101/swagger`, authorize using the JobPilot bearer token, and execute `POST /api/job-discovery/run` without a request body.
+3. Expect HTTP 200 with `{"received":0}` when no boards are configured. With authorized boards, `received` counts records returned by the provider, not newly inserted records.
+4. Execute `GET /api/jobs?limit=50&offset=0` with the same token. The list is owner-scoped, excludes deleted sources and postings, and accepts limits 1–100 and nonnegative offsets. An empty configuration does not erase previously imported jobs.
+5. For an authorized live smoke test, repeat discovery and confirm that unchanged external identities do not create duplicate postings or increment their versions. A later provider error returns safe HTTP 502 (`JOB_PROVIDER_ERROR`); earlier boards may already have committed.
+
+There is no discovery UI, scheduled execution, Search Profile filtering, or expired-job reconciliation in CP04. Unknown company, remote status, publication date and salary remain null. Provider descriptions are untrusted HTML and must be rendered as text or sanitized. Automated tests must use fake provider responses, never live boards.
