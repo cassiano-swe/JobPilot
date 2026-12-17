@@ -7,14 +7,14 @@ namespace JobPilot.Infrastructure.Persistence.Repositories;
 
 public sealed class JobRepository(NpgsqlDataSource source) : IJobRepository
 {
-    public async Task ImportAsync(Guid owner, string board, IReadOnlyList<ProviderJob> jobs, CancellationToken cancellationToken)
+    public async Task<long?> BeginDiscoveryAsync(Guid owner, string board, CancellationToken cancellationToken)
     {
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using (var ownerLock = new NpgsqlCommand("SELECT id FROM users WHERE id = @owner FOR UPDATE", connection, transaction))
         {
             ownerLock.Parameters.AddWithValue("owner", owner);
-            if (await ownerLock.ExecuteScalarAsync(cancellationToken) is null) return;
+            if (await ownerLock.ExecuteScalarAsync(cancellationToken) is null) return null;
         }
         await using (var insertSource = new NpgsqlCommand("INSERT INTO job_sources (id, user_id, provider, board) VALUES (@id, @owner, 'greenhouse', @board) ON CONFLICT (user_id, provider, board) DO NOTHING", connection, transaction))
         {
@@ -23,12 +23,34 @@ public sealed class JobRepository(NpgsqlDataSource source) : IJobRepository
             insertSource.Parameters.AddWithValue("board", board);
             await insertSource.ExecuteNonQueryAsync(cancellationToken);
         }
-        Guid sourceId;
-        await using (var getSource = new NpgsqlCommand("SELECT id FROM job_sources WHERE user_id = @owner AND provider = 'greenhouse' AND board = @board AND deleted_at IS NULL FOR UPDATE", connection, transaction))
+        long? attempt;
+        await using (var getSource = new NpgsqlCommand("SELECT nextval('job_discovery_attempt_sequence') FROM job_sources WHERE user_id = @owner AND provider = 'greenhouse' AND board = @board AND deleted_at IS NULL FOR UPDATE", connection, transaction))
         {
             getSource.Parameters.AddWithValue("owner", owner);
             getSource.Parameters.AddWithValue("board", board);
-            var value = await getSource.ExecuteScalarAsync(cancellationToken);
+            attempt = (long?)await getSource.ExecuteScalarAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return attempt;
+    }
+
+    public async Task ImportAsync(Guid owner, string board, long attempt, IReadOnlyList<ProviderJob> jobs, CancellationToken cancellationToken)
+    {
+        if (attempt <= 0) throw new ArgumentOutOfRangeException(nameof(attempt));
+        await using var connection = await source.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var ownerLock = new NpgsqlCommand("SELECT id FROM users WHERE id = @owner FOR UPDATE", connection, transaction))
+        {
+            ownerLock.Parameters.AddWithValue("owner", owner);
+            if (await ownerLock.ExecuteScalarAsync(cancellationToken) is null) return;
+        }
+        Guid sourceId;
+        await using (var claim = new NpgsqlCommand("UPDATE job_sources SET last_import_attempt = @attempt WHERE user_id = @owner AND provider = 'greenhouse' AND board = @board AND deleted_at IS NULL AND last_import_attempt < @attempt RETURNING id", connection, transaction))
+        {
+            claim.Parameters.AddWithValue("owner", owner);
+            claim.Parameters.AddWithValue("board", board);
+            claim.Parameters.AddWithValue("attempt", attempt);
+            var value = await claim.ExecuteScalarAsync(cancellationToken);
             if (value is not Guid id) return;
             sourceId = id;
         }

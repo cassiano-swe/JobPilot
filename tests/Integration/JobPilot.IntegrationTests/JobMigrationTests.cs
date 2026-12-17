@@ -9,6 +9,30 @@ namespace JobPilot.IntegrationTests;
 public sealed class JobMigrationTests
 {
     [Fact]
+    public async Task Migration012_UpgradesExistingSourcesWithZeroMarker()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        await DatabaseMigrations.ApplyThroughAsync(source, "011_create_job_sources.sql");
+        var owner = Guid.NewGuid();
+        await new UserRepository(source).CreateAsync(User.Reconstitute(owner, "Owner", "job-order@example.test", "hash", true), default);
+        await using (var insert = source.CreateCommand("INSERT INTO job_sources (id, user_id, provider, board) VALUES (gen_random_uuid(), @owner, 'greenhouse', 'example')"))
+        {
+            insert.Parameters.AddWithValue("owner", owner);
+            await insert.ExecuteNonQueryAsync();
+        }
+        await using (var migration = source.CreateCommand(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "migrations", "012_job_discovery_order.sql"))))
+            await migration.ExecuteNonQueryAsync();
+        await using var query = source.CreateCommand("SELECT last_import_attempt, nextval('job_discovery_attempt_sequence') FROM job_sources WHERE user_id = @owner");
+        query.Parameters.AddWithValue("owner", owner);
+        await using var reader = await query.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(0L, reader.GetInt64(0));
+        Assert.Equal(1L, reader.GetInt64(1));
+    }
+
+    [Fact]
     public async Task Migration011_UpgradesAndRestrictsCrossOwnerAndPhysicalDeletion()
     {
         await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();

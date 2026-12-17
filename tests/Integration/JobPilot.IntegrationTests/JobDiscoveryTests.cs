@@ -45,7 +45,9 @@ public sealed class JobDiscoveryTests
         await using var scenario = await ResumeApiScenario.CreateAsync();
         var repository = new JobRepository(scenario.Source);
         var jobs = new FakeProvider().Jobs;
-        await Task.WhenAll(repository.ImportAsync(TestJwt.UserId, "example", jobs, default), repository.ImportAsync(TestJwt.UserId, "example", jobs, default));
+        var first = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var second = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await Task.WhenAll(repository.ImportAsync(TestJwt.UserId, "example", first, jobs, default), repository.ImportAsync(TestJwt.UserId, "example", second, jobs, default));
         var result = await repository.ListAsync(TestJwt.UserId, 100, 0, default);
         Assert.Equal(2, result.Count);
         Assert.All(result, j => Assert.Equal(1, j.Version));
@@ -64,13 +66,81 @@ public sealed class JobDiscoveryTests
     }
 
     [Fact]
+    public async Task ConcurrentRuns_OlderResponseCompletingLast_DoesNotOverwriteNewerRun()
+    {
+        var provider = new OrderedProvider();
+        await using var scenario = await ResumeApiScenario.CreateAsync(provider);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var first = scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
+        await provider.FirstStarted.Task.WaitAsync(timeout.Token);
+        var second = await scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        provider.ReleaseFirst.SetResult();
+        Assert.Equal(HttpStatusCode.OK, (await first).StatusCode);
+        var list = await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs", timeout.Token);
+        Assert.Single(list.EnumerateArray());
+        Assert.Equal("New", list[0].GetProperty("title").GetString());
+        Assert.Equal("1", list[0].GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public async Task FailedImport_RollsBackAttemptMarkerAndAllowsEarlierSuccessfulResponse()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var repository = new JobRepository(scenario.Source);
+        var first = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var second = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var job = new FakeProvider().Jobs[0];
+        await Assert.ThrowsAsync<PostgresException>(() => repository.ImportAsync(TestJwt.UserId, "example", second, [job with { Title = new string('x', 201) }], default));
+        await repository.ImportAsync(TestJwt.UserId, "example", first, [job], default);
+        Assert.Equal(job.Title, Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default)).Title);
+    }
+
+    [Fact]
+    public async Task Run_DeletedBoardIsNotFetchedAndActiveBoardContinues()
+    {
+        var provider = new DeletedBoardProvider();
+        await using var scenario = await ResumeApiScenario.CreateAsync(provider);
+        var repository = new JobRepository(scenario.Source);
+        Assert.NotNull(await repository.BeginDiscoveryAsync(TestJwt.UserId, "deleted", default));
+        await using (var command = scenario.Source.CreateCommand("UPDATE job_sources SET deleted_at = now(), version = version + 1 WHERE user_id = @owner AND board = 'deleted'"))
+        {
+            command.Parameters.AddWithValue("owner", TestJwt.UserId);
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/run", null)).StatusCode);
+        Assert.Equal(new[] { "active" }, provider.Requested);
+        Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Run_SourceDeletedDuringFetch_DoesNotImportResponse()
+    {
+        var provider = new OrderedProvider();
+        await using var scenario = await ResumeApiScenario.CreateAsync(provider);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
+        await provider.FirstStarted.Task.WaitAsync(timeout.Token);
+        await using (var command = scenario.Source.CreateCommand("UPDATE job_sources SET deleted_at = now(), version = version + 1 WHERE user_id = @owner AND board = 'example'"))
+        {
+            command.Parameters.AddWithValue("owner", TestJwt.UserId);
+            await command.ExecuteNonQueryAsync(timeout.Token);
+        }
+        provider.ReleaseFirst.SetResult();
+        Assert.Equal(HttpStatusCode.OK, (await run).StatusCode);
+        Assert.Empty((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs", timeout.Token)).EnumerateArray());
+        await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_postings");
+        Assert.Equal(0L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
+    }
+
+    [Fact]
     public async Task Refresh_UpdatesChangedProviderDataButNeverRevivesDeletedSource()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();
         var repository = new JobRepository(scenario.Source);
         var original = new FakeProvider().Jobs[0];
-        await repository.ImportAsync(TestJwt.UserId, "example", [original], default);
-        await repository.ImportAsync(TestJwt.UserId, "example", [original with { Title = "Updated", ContentHash = new string('C', 64) }], default);
+        await ImportAsync(repository, original);
+        await ImportAsync(repository, original with { Title = "Updated", ContentHash = new string('C', 64) });
         var updated = Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default));
         Assert.Equal("Updated", updated.Title);
         Assert.Equal(2, updated.Version);
@@ -79,7 +149,7 @@ public sealed class JobDiscoveryTests
             delete.Parameters.AddWithValue("owner", TestJwt.UserId);
             await delete.ExecuteNonQueryAsync();
         }
-        await repository.ImportAsync(TestJwt.UserId, "example", [original], default);
+        Assert.Null(await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default));
         Assert.Empty(await repository.ListAsync(TestJwt.UserId, 50, 0, default));
         await using var retained = scenario.Source.CreateCommand("SELECT version FROM job_postings WHERE id = @id");
         retained.Parameters.AddWithValue("id", updated.Id);
@@ -92,8 +162,9 @@ public sealed class JobDiscoveryTests
         await using var scenario = await ResumeApiScenario.CreateAsync();
         var repository = new JobRepository(scenario.Source);
         var original = new FakeProvider().Jobs[0];
-        await repository.ImportAsync(TestJwt.UserId, "example", [original], default);
+        await ImportAsync(repository, original);
         var job = Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default));
+        var attempt = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await using var blocker = await scenario.Source.OpenConnectionAsync(timeout.Token);
         await using var transaction = await blocker.BeginTransactionAsync(timeout.Token);
@@ -108,7 +179,7 @@ public sealed class JobDiscoveryTests
             deletion.Parameters.AddWithValue("owner", TestJwt.UserId);
             Assert.Equal(1, await deletion.ExecuteNonQueryAsync(timeout.Token));
         }
-        var refresh = repository.ImportAsync(TestJwt.UserId, "example", [original with { ContentHash = new string('C', 64), Title = "Changed" }], timeout.Token);
+        var refresh = repository.ImportAsync(TestJwt.UserId, "example", attempt, [original with { ContentHash = new string('C', 64), Title = "Changed" }], timeout.Token);
         await using var waiting = scenario.Source.CreateCommand("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE @blocker = ANY(pg_blocking_pids(pid)))");
         waiting.Parameters.AddWithValue("blocker", blocker.ProcessID);
         while (!(bool)(await waiting.ExecuteScalarAsync(timeout.Token))!)
@@ -127,6 +198,12 @@ public sealed class JobDiscoveryTests
         Assert.Equal(2, reader.GetInt64(1));
     }
 
+    private static async Task ImportAsync(JobRepository repository, ProviderJob job)
+    {
+        var attempt = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await repository.ImportAsync(TestJwt.UserId, "example", attempt, [job], default);
+    }
+
     private sealed class FakeProvider : IJobProvider
     {
         public bool Fail { get; init; }
@@ -136,5 +213,35 @@ public sealed class JobDiscoveryTests
             new("2", "Designer", null, "Description", null, null, null, "https://example.test/2", new string('B', 64))];
         public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken) =>
             Fail ? Task.FromException<IReadOnlyList<ProviderJob>>(new JobProviderException()) : Task.FromResult(Jobs);
+    }
+
+    private sealed class OrderedProvider : IJobProvider
+    {
+        private int calls;
+        public IReadOnlyList<string> Boards => ["example"];
+        public TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirst { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken)
+        {
+            var first = Interlocked.Increment(ref calls) == 1;
+            if (first)
+            {
+                FirstStarted.SetResult();
+                await ReleaseFirst.Task.WaitAsync(cancellationToken);
+            }
+            return [new("1", first ? "Old" : "New", null, "Text", null, null, null, "https://example.test/1", new string(first ? 'A' : 'B', 64))];
+        }
+    }
+
+    private sealed class DeletedBoardProvider : IJobProvider
+    {
+        public IReadOnlyList<string> Boards => ["deleted", "active"];
+        public List<string> Requested { get; } = [];
+        public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken)
+        {
+            Requested.Add(board);
+            if (board == "deleted") throw new JobProviderException();
+            return Task.FromResult<IReadOnlyList<ProviderJob>>([new("1", "Active", null, "", null, null, null, "https://example.test/1", new string('A', 64))]);
+        }
     }
 }

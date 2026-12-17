@@ -9,8 +9,10 @@ public sealed class RunJobDiscoveryHandler(IJobProvider provider, IJobRepository
         var count = 0;
         foreach (var board in provider.Boards)
         {
+            var attempt = await repository.BeginDiscoveryAsync(owner, board, cancellationToken);
+            if (attempt is null) continue;
             var jobs = await provider.FetchAsync(board, cancellationToken);
-            await repository.ImportAsync(owner, board, jobs, cancellationToken);
+            await repository.ImportAsync(owner, board, attempt.Value, jobs, cancellationToken);
             count += jobs.Count;
         }
         return count;
