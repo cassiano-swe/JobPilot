@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using JobPilot.Application.Abstractions.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace JobPilot.IntegrationTests;
 
@@ -32,7 +34,7 @@ internal sealed class ResumeApiScenario : IAsyncDisposable
         Other.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JwtAccessTokenIssuer(settings, TimeProvider.System).Issue(otherId).Value);
     }
 
-    public static async Task<ResumeApiScenario> CreateAsync()
+    public static async Task<ResumeApiScenario> CreateAsync(IJobProvider? jobProvider = null)
     {
         var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
         await database.StartAsync();
@@ -51,6 +53,7 @@ internal sealed class ResumeApiScenario : IAsyncDisposable
                 ["Jwt:SigningKey"] = TestJwt.SigningKey,
                 ["ConnectionStrings:Postgres"] = database.GetConnectionString()
             }));
+            if (jobProvider is not null) builder.ConfigureServices(services => services.AddSingleton(jobProvider));
         });
         return new ResumeApiScenario(database, source, app, otherId);
     }

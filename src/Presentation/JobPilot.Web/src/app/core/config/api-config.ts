@@ -8,9 +8,12 @@ export class ApiConfig {
     const profile = this.endpoint(environment.businessApiUrl, 'api/candidate-profile');
     const resumes = this.endpoint(environment.businessApiUrl, 'api/resumes');
     const searchProfiles = this.endpoint(environment.businessApiUrl, 'api/search-profiles');
+    const jobs = this.endpoint(environment.businessApiUrl, 'api/jobs');
+    const discovery = this.endpoint(environment.businessApiUrl, 'api/job-discovery/run');
     return value === profile || value.startsWith(profile + '?') ||
       value === resumes || value.startsWith(resumes + '?') || value.startsWith(resumes + '/') ||
-      value === searchProfiles || value.startsWith(searchProfiles + '?') || value.startsWith(searchProfiles + '/');
+      value === searchProfiles || value.startsWith(searchProfiles + '?') || value.startsWith(searchProfiles + '/') ||
+      value === jobs || value.startsWith(jobs + '?') || value === discovery || value.startsWith(discovery + '?');
   }
 
   private endpoint(base: string, path: string): string {

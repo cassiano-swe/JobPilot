@@ -1,6 +1,7 @@
 using FluentValidation;
 using JobPilot.Application.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using JobPilot.Application.UseCases.Jobs;
 
 namespace JobPilot.WebApi.Middleware;
 
@@ -21,6 +22,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
                 OptimisticConcurrencyException => (StatusCodes.Status409Conflict, "about:blank", "Concurrency conflict", "The resource has been modified by another operation. Refresh the resource and try again."),
                 InvalidResumeDocumentException => (StatusCodes.Status400BadRequest, "about:blank", "Invalid resume document", exception.Message),
                 ResumeTextRequiredException => (StatusCodes.Status422UnprocessableEntity, "about:blank", "Resume text required", exception.Message),
+                JobProviderException => (StatusCodes.Status502BadGateway, "about:blank", "Job provider unavailable", "The job provider could not complete the request."),
                 ValidationException => (StatusCodes.Status400BadRequest, "about:blank", "Validation failed", ""),
                 _ => (StatusCodes.Status500InternalServerError, "about:blank", "An unexpected error occurred", "An unexpected error occurred.")
             };
@@ -40,6 +42,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             if (exception is OptimisticConcurrencyException) problem.Extensions["errorCode"] = "CONCURRENCY_CONFLICT";
             if (exception is InvalidResumeDocumentException) problem.Extensions["errorCode"] = "INVALID_RESUME_DOCUMENT";
             if (exception is ResumeTextRequiredException) problem.Extensions["errorCode"] = "RESUME_TEXT_REQUIRED";
+            if (exception is JobProviderException) problem.Extensions["errorCode"] = "JOB_PROVIDER_ERROR";
             context.Response.Clear();
             context.Response.StatusCode = status;
             if (problem is ValidationProblemDetails validationProblem)

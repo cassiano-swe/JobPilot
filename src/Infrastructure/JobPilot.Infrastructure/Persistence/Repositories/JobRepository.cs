@@ -1,0 +1,86 @@
+using JobPilot.Application.Abstractions.Jobs;
+using JobPilot.Application.UseCases.Jobs;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace JobPilot.Infrastructure.Persistence.Repositories;
+
+public sealed class JobRepository(NpgsqlDataSource source) : IJobRepository
+{
+    public async Task ImportAsync(Guid owner, string board, IReadOnlyList<ProviderJob> jobs, CancellationToken cancellationToken)
+    {
+        await using var connection = await source.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var ownerLock = new NpgsqlCommand("SELECT id FROM users WHERE id = @owner FOR UPDATE", connection, transaction))
+        {
+            ownerLock.Parameters.AddWithValue("owner", owner);
+            if (await ownerLock.ExecuteScalarAsync(cancellationToken) is null) return;
+        }
+        await using (var insertSource = new NpgsqlCommand("INSERT INTO job_sources (id, user_id, provider, board) VALUES (@id, @owner, 'greenhouse', @board) ON CONFLICT (user_id, provider, board) DO NOTHING", connection, transaction))
+        {
+            insertSource.Parameters.AddWithValue("id", Guid.NewGuid());
+            insertSource.Parameters.AddWithValue("owner", owner);
+            insertSource.Parameters.AddWithValue("board", board);
+            await insertSource.ExecuteNonQueryAsync(cancellationToken);
+        }
+        Guid sourceId;
+        await using (var getSource = new NpgsqlCommand("SELECT id FROM job_sources WHERE user_id = @owner AND provider = 'greenhouse' AND board = @board AND deleted_at IS NULL FOR UPDATE", connection, transaction))
+        {
+            getSource.Parameters.AddWithValue("owner", owner);
+            getSource.Parameters.AddWithValue("board", board);
+            var value = await getSource.ExecuteScalarAsync(cancellationToken);
+            if (value is not Guid id) return;
+            sourceId = id;
+        }
+        foreach (var job in jobs)
+        {
+            const string sql = """
+                INSERT INTO job_postings (id, user_id, source_id, external_id, title, company, description, remote, published_at, salary, url, content_hash)
+                VALUES (@id, @owner, @source, @external, @title, @company, @description, @remote, @published, @salary, @url, @hash)
+                ON CONFLICT (source_id, external_id) DO UPDATE SET
+                    title = EXCLUDED.title, company = EXCLUDED.company, description = EXCLUDED.description,
+                    remote = EXCLUDED.remote, published_at = EXCLUDED.published_at, salary = EXCLUDED.salary,
+                    url = EXCLUDED.url, content_hash = EXCLUDED.content_hash, version = job_postings.version + 1, updated_at = now()
+                WHERE job_postings.user_id = @owner AND job_postings.deleted_at IS NULL AND job_postings.content_hash <> EXCLUDED.content_hash
+                """;
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            command.Parameters.AddWithValue("id", Guid.NewGuid());
+            command.Parameters.AddWithValue("owner", owner);
+            command.Parameters.AddWithValue("source", sourceId);
+            command.Parameters.AddWithValue("external", job.ExternalId);
+            command.Parameters.AddWithValue("title", job.Title);
+            command.Parameters.AddWithValue("company", NpgsqlDbType.Varchar, (object?)job.Company ?? DBNull.Value);
+            command.Parameters.AddWithValue("description", job.Description);
+            command.Parameters.AddWithValue("remote", NpgsqlDbType.Boolean, (object?)job.Remote ?? DBNull.Value);
+            command.Parameters.AddWithValue("published", NpgsqlDbType.TimestampTz, (object?)job.PublishedAt ?? DBNull.Value);
+            command.Parameters.AddWithValue("salary", NpgsqlDbType.Numeric, (object?)job.Salary ?? DBNull.Value);
+            command.Parameters.AddWithValue("url", job.Url);
+            command.Parameters.AddWithValue("hash", job.ContentHash);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<JobPosting>> ListAsync(Guid owner, int limit, int offset, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT p.id, p.version, s.board, p.external_id, p.title, p.company, p.description, p.remote,
+                   p.published_at, p.salary, p.url, p.content_hash, p.created_at, p.updated_at
+            FROM job_postings p JOIN job_sources s ON s.id = p.source_id AND s.user_id = p.user_id
+            WHERE p.user_id = @owner AND p.deleted_at IS NULL AND s.deleted_at IS NULL
+            ORDER BY p.created_at DESC, p.id LIMIT @limit OFFSET @offset
+            """;
+        await using var command = source.CreateCommand(sql);
+        command.Parameters.AddWithValue("owner", owner);
+        command.Parameters.AddWithValue("limit", limit);
+        command.Parameters.AddWithValue("offset", offset);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var jobs = new List<JobPosting>();
+        while (await reader.ReadAsync(cancellationToken))
+            jobs.Add(new(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetBoolean(7),
+                reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8), reader.IsDBNull(9) ? null : reader.GetDecimal(9),
+                reader.GetString(10), reader.GetString(11), reader.GetFieldValue<DateTimeOffset>(12), reader.GetFieldValue<DateTimeOffset>(13)));
+        return jobs;
+    }
+}

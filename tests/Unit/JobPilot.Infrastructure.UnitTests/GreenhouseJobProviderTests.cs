@@ -1,0 +1,111 @@
+using System.Net;
+using System.Text;
+using JobPilot.Application.UseCases.Jobs;
+using JobPilot.Infrastructure.Jobs;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+
+namespace JobPilot.Infrastructure.UnitTests;
+
+public sealed class GreenhouseJobProviderTests
+{
+    private const string Valid = """{"jobs":[{"id":123,"title":" Engineer ","absolute_url":"https://example.test/jobs/123","content":"Hello &amp; welcome"}]}""";
+
+    [Fact]
+    public async Task Fetch_ValidResponse_NormalizesAndKeepsUnknownMetadataNull()
+    {
+        var provider = Create(HttpStatusCode.OK, Valid);
+        var job = Assert.Single(await provider.FetchAsync("example", default));
+        Assert.Equal("123", job.ExternalId);
+        Assert.Equal("Engineer", job.Title);
+        Assert.Equal("Hello & welcome", job.Description);
+        Assert.Null(job.Remote);
+        Assert.Null(job.Company);
+        Assert.Null(job.PublishedAt);
+        Assert.Null(job.Salary);
+        Assert.Equal(64, job.ContentHash.Length);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.Redirect)]
+    public async Task Fetch_ProviderFailure_ReturnsSafeException(HttpStatusCode status)
+    {
+        var exception = await Assert.ThrowsAsync<JobProviderException>(() => Create(status, "sensitive").FetchAsync("example", default));
+        Assert.DoesNotContain("sensitive", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    [InlineData("{\"jobs\":[] , \"other\":")]
+    [InlineData("{\"jobs\":[{\"id\":1}]}")]
+    [InlineData("{\"jobs\":[{\"id\":1,\"title\":\"a\",\"absolute_url\":\"http://example.test\"}]}")]
+    [InlineData("{\"jobs\":[{\"id\":1,\"title\":\"a\",\"absolute_url\":\"https://example.test\",\"content\":42}]}")]
+    [InlineData("{\"jobs\":[{\"id\":1,\"title\":\"a\",\"absolute_url\":\"https://example.test\",\"content\":\"\\u0000\"}]}")]
+    public async Task Fetch_MalformedResponse_RejectsWholeResponse(string body)
+    {
+        await Assert.ThrowsAsync<JobProviderException>(() => Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+    }
+
+    [Fact]
+    public async Task Fetch_OversizedResponse_IsRejected()
+    {
+        await Assert.ThrowsAsync<JobProviderException>(() => Create(HttpStatusCode.OK, new string('x', 5 * 1024 * 1024 + 1)).FetchAsync("example", default));
+    }
+
+    [Fact]
+    public async Task Fetch_Cancelled_PropagatesCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Create(HttpStatusCode.OK, Valid).FetchAsync("example", cancellation.Token));
+    }
+
+    [Fact]
+    public async Task Fetch_InFlightCancellation_StopsRequest()
+    {
+        var handler = new BlockingHandler();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Greenhouse:AuthorizedBoards:0"] = "example" }).Build();
+        var provider = new GreenhouseJobProvider(new HttpClient(handler), configuration);
+        using var cancellation = new CancellationTokenSource();
+        var request = provider.FetchAsync("example", cancellation.Token);
+        await handler.Started.Task;
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
+    [Fact]
+    public async Task Fetch_UnconfiguredBoard_IsRejectedWithoutRequest()
+    {
+        await Assert.ThrowsAsync<JobProviderException>(() => Create(HttpStatusCode.OK, Valid).FetchAsync("other", default));
+    }
+
+    private static GreenhouseJobProvider Create(HttpStatusCode status, string body)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Greenhouse:AuthorizedBoards:0"] = "example" }).Build();
+        return new GreenhouseJobProvider(new HttpClient(new FakeHandler(status, body)), configuration);
+    }
+
+    private sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("boards-api.greenhouse.io", request.RequestUri!.Host);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private sealed class BlockingHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException();
+        }
+    }
+}
