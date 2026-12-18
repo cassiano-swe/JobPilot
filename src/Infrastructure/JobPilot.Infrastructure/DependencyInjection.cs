@@ -24,6 +24,9 @@ using JobPilot.Application.UseCases.SearchProfiles.Update;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using JobPilot.Application.Abstractions.Jobs;
+using JobPilot.Application.UseCases.Jobs;
+using JobPilot.Infrastructure.Jobs;
 
 namespace JobPilot.Infrastructure;
 
@@ -37,6 +40,13 @@ public static class DependencyInjection
         services.AddScoped<ICandidateProfileRepository, CandidateProfileRepository>();
         services.AddScoped<IResumeRepository, ResumeRepository>();
         services.AddScoped<ISearchProfileRepository, SearchProfileRepository>();
+        services.AddScoped<IJobRepository, JobRepository>();
+        services.AddSingleton<IJobProvider>(service => new GreenhouseJobProvider(
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan },
+            service.GetRequiredService<IConfiguration>()));
+        services.AddScoped<JobPaginationValidator>();
+        services.AddScoped<RunJobDiscoveryHandler>();
+        services.AddScoped<ListJobsHandler>();
         services.AddSingleton<IPdfTextExtractor, PdfTextExtractor>();
         services.AddScoped<CandidateProfileValidator>();
         services.AddScoped<CreateCandidateProfileHandler>();
