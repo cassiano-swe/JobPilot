@@ -9,11 +9,13 @@ export class ApiConfig {
     const resumes = this.endpoint(environment.businessApiUrl, 'api/resumes');
     const searchProfiles = this.endpoint(environment.businessApiUrl, 'api/search-profiles');
     const jobs = this.endpoint(environment.businessApiUrl, 'api/jobs');
-    const discovery = this.endpoint(environment.businessApiUrl, 'api/job-discovery/run');
+    const discoveryRun = this.endpoint(environment.businessApiUrl, 'api/job-discovery/run');
+    const linkedInAlerts = this.endpoint(environment.businessApiUrl, 'api/job-discovery/linkedin-alerts');
     return value === profile || value.startsWith(profile + '?') ||
       value === resumes || value.startsWith(resumes + '?') || value.startsWith(resumes + '/') ||
       value === searchProfiles || value.startsWith(searchProfiles + '?') || value.startsWith(searchProfiles + '/') ||
-      value === jobs || value.startsWith(jobs + '?') || value === discovery || value.startsWith(discovery + '?');
+      value === jobs || value.startsWith(jobs + '?') ||
+      value === discoveryRun || value === linkedInAlerts;
   }
 
   private endpoint(base: string, path: string): string {

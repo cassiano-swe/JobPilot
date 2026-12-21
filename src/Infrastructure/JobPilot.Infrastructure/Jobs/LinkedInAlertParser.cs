@@ -1,0 +1,285 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using JobPilot.Application.Abstractions.Jobs;
+using JobPilot.Application.Exceptions;
+using JobPilot.Application.UseCases.Jobs;
+using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
+
+namespace JobPilot.Infrastructure.Jobs;
+
+public sealed class LinkedInAlertParser : ILinkedInAlertParser
+{
+    private const int MaximumHeaderValueLength = 1500;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly Regex AnchorPattern = new("<a\\b[^>]*\\bhref\\s*=\\s*(?:\"(?<url>[^\"]+)\"|'(?<url>[^']+)'|(?<url>[^\\s>]+))[^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+    private static readonly Regex UrlPattern = new("https?://[^\\s<>\"']+", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+    private static readonly Regex JobPathPattern = new("/jobs/view/(?:[^/?#]*-)?(?<id>[0-9]{5,20})(?:/|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+    private static readonly Regex TagPattern = new("<[^>]+>", RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+    private static readonly Regex WhitespacePattern = new("\\s+", RegexOptions.None, TimeSpan.FromSeconds(1));
+
+    public async Task<ParsedLinkedInAlert> ParseAsync(Stream content, string? sourceFileName, CancellationToken cancellationToken)
+    {
+        var bytes = await ReadBoundedAsync(content, cancellationToken);
+        string raw;
+        try { raw = StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { throw new InvalidLinkedInAlertException("The alert must use valid UTF-8 text."); }
+        if (string.IsNullOrWhiteSpace(raw)) throw new InvalidLinkedInAlertException("The alert content is required.");
+
+        var message = ParsePart(raw);
+        var bodies = new List<string>();
+        var partCount = 0;
+        ExtractBodies(message.Headers, message.Body, bodies, ref partCount, 0);
+        if (bodies.Count == 0) bodies.Add(message.Body);
+
+        var metadata = BuildMetadata(message.Headers, sourceFileName);
+        var jobs = ExtractJobs(bodies, metadata);
+        return new(
+            Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
+            GetHeader(message.Headers, "message-id", 255),
+            GetHeader(message.Headers, "subject", 500),
+            sourceFileName,
+            metadata,
+            jobs);
+    }
+
+    private static async Task<byte[]> ReadBoundedAsync(Stream content, CancellationToken cancellationToken)
+    {
+        await using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        while (true)
+        {
+            var read = await content.ReadAsync(chunk, cancellationToken);
+            if (read == 0) break;
+            if (buffer.Length + read > LinkedInAlertLimits.MaximumBytes)
+                throw new InvalidLinkedInAlertException($"LinkedIn alerts may be at most {LinkedInAlertLimits.MaximumBytes} bytes.");
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
+        }
+        return buffer.ToArray();
+    }
+
+    private static MessagePart ParsePart(string value)
+    {
+        var separator = value.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        var separatorLength = 4;
+        if (separator < 0)
+        {
+            separator = value.IndexOf("\n\n", StringComparison.Ordinal);
+            separatorLength = 2;
+        }
+        if (separator < 0) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+
+        var headerBlock = value[..separator];
+        var headers = ParseHeaders(headerBlock);
+        return headers.Count == 0
+            ? new(headers, value)
+            : new(headers, value[(separator + separatorLength)..]);
+    }
+
+    private static Dictionary<string, string> ParseHeaders(string block)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? current = null;
+        foreach (var line in block.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            if ((line.StartsWith(' ') || line.StartsWith('\t')) && current is not null)
+            {
+                headers[current] = Bound(headers[current] + " " + line.Trim(), MaximumHeaderValueLength);
+                continue;
+            }
+            var colon = line.IndexOf(':');
+            if (colon is < 1 or > 100) continue;
+            var name = line[..colon].Trim();
+            if (!name.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) continue;
+            current = name.ToLowerInvariant();
+            if (headers.Count >= LinkedInAlertLimits.MaximumHeaders && !headers.ContainsKey(current)) continue;
+            headers[current] = Bound(line[(colon + 1)..].Trim(), MaximumHeaderValueLength);
+        }
+        return headers;
+    }
+
+    private static void ExtractBodies(IReadOnlyDictionary<string, string> headers, string body, List<string> bodies, ref int partCount, int depth)
+    {
+        if (depth > 4 || ++partCount > LinkedInAlertLimits.MaximumMimeParts)
+            throw new InvalidLinkedInAlertException("The alert contains too many MIME parts.");
+
+        var contentType = GetHeader(headers, "content-type", 500) ?? "text/plain";
+        if (contentType.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
+        {
+            var boundary = GetParameter(contentType, "boundary");
+            if (string.IsNullOrWhiteSpace(boundary)) throw new InvalidLinkedInAlertException("The multipart alert boundary is missing.");
+            foreach (var segment in body.Split("--" + boundary, StringSplitOptions.None).Skip(1))
+            {
+                if (segment.StartsWith("--", StringComparison.Ordinal)) break;
+                var part = ParsePart(segment.TrimStart('\r', '\n'));
+                ExtractBodies(part.Headers, part.Body, bodies, ref partCount, depth + 1);
+            }
+            return;
+        }
+
+        if (!contentType.StartsWith("text/plain", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return;
+        bodies.Add(DecodeBody(body, GetHeader(headers, "content-transfer-encoding", 100), GetParameter(contentType, "charset")));
+    }
+
+    private static string DecodeBody(string body, string? transferEncoding, string? charset)
+    {
+        try
+        {
+            byte[] bytes = transferEncoding?.Trim().ToLowerInvariant() switch
+            {
+                "base64" => Convert.FromBase64String(string.Concat(body.Where(character => !char.IsWhiteSpace(character)))),
+                "quoted-printable" => DecodeQuotedPrintable(body),
+                _ => Encoding.UTF8.GetBytes(body)
+            };
+            if (bytes.Length > LinkedInAlertLimits.MaximumBytes) throw new InvalidLinkedInAlertException();
+            return string.Equals(charset?.Trim(' ', '"'), "iso-8859-1", StringComparison.OrdinalIgnoreCase)
+                ? Encoding.Latin1.GetString(bytes)
+                : StrictUtf8.GetString(bytes);
+        }
+        catch (Exception exception) when (exception is FormatException or DecoderFallbackException)
+        {
+            throw new InvalidLinkedInAlertException("The alert contains invalid MIME encoding.");
+        }
+    }
+
+    private static byte[] DecodeQuotedPrintable(string value)
+    {
+        var input = Encoding.UTF8.GetBytes(value);
+        using var output = new MemoryStream();
+        for (var index = 0; index < input.Length; index++)
+        {
+            if (input[index] == '=' && index + 1 < input.Length)
+            {
+                if (input[index + 1] == '\n') { index++; continue; }
+                if (input[index + 1] == '\r' && index + 2 < input.Length && input[index + 2] == '\n') { index += 2; continue; }
+                if (index + 2 < input.Length && TryDecodeHex(input[index + 1], input[index + 2], out var decoded))
+                {
+                    output.WriteByte(decoded);
+                    index += 2;
+                    continue;
+                }
+            }
+            output.WriteByte(input[index]);
+        }
+        return output.ToArray();
+    }
+
+    private static bool TryDecodeHex(byte high, byte low, out byte value)
+    {
+        static int Digit(byte character) => character switch
+        {
+            >= (byte)'0' and <= (byte)'9' => character - '0',
+            >= (byte)'A' and <= (byte)'F' => character - 'A' + 10,
+            >= (byte)'a' and <= (byte)'f' => character - 'a' + 10,
+            _ => -1
+        };
+
+        var highValue = Digit(high);
+        var lowValue = Digit(low);
+        value = (byte)((highValue << 4) | lowValue);
+        return highValue >= 0 && lowValue >= 0;
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildMetadata(IReadOnlyDictionary<string, string> headers, string? sourceFileName)
+    {
+        var metadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(sourceFileName)) metadata["alert.sourceFileName"] = Bound(sourceFileName, 255);
+        foreach (var (name, value) in headers.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (name is "content-type" or "content-transfer-encoding" or "mime-version") continue;
+            metadata["header." + name.ToLowerInvariant()] = Bound(value, MaximumHeaderValueLength);
+        }
+        return metadata;
+    }
+
+    private static IReadOnlyList<ProviderJob> ExtractJobs(IEnumerable<string> bodies, IReadOnlyDictionary<string, string> alertMetadata)
+    {
+        var jobs = new Dictionary<string, ProviderJob>(StringComparer.Ordinal);
+        foreach (var body in bodies)
+        {
+            foreach (Match anchor in AnchorPattern.Matches(body))
+                AddJob(jobs, WebUtility.HtmlDecode(anchor.Groups["url"].Value), CleanText(anchor.Groups["text"].Value), body, anchor.Index, alertMetadata);
+            foreach (Match link in UrlPattern.Matches(WebUtility.HtmlDecode(body)))
+                AddJob(jobs, link.Value.TrimEnd('.', ',', ';', ')', ']', '}'), null, body, link.Index, alertMetadata);
+        }
+        return jobs.Values.OrderBy(job => job.ExternalId, StringComparer.Ordinal).ToArray();
+    }
+
+    private static void AddJob(Dictionary<string, ProviderJob> jobs, string candidateUrl, string? anchorTitle, string body, int index, IReadOnlyDictionary<string, string> alertMetadata)
+    {
+        if (!TryCanonicalize(candidateUrl, out var externalId, out var canonicalUrl)) return;
+        if (jobs.ContainsKey(externalId)) return;
+        if (jobs.Count >= LinkedInAlertLimits.MaximumJobs)
+            throw new InvalidLinkedInAlertException($"An alert may contain at most {LinkedInAlertLimits.MaximumJobs} jobs.");
+
+        var title = string.IsNullOrWhiteSpace(anchorTitle) ? FindPreviousLine(body, index) : anchorTitle;
+        title = string.IsNullOrWhiteSpace(title) ? $"LinkedIn job {externalId}" : Bound(title, 200);
+        var metadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in alertMetadata) metadata[item.Key] = item.Value;
+        metadata["linkedin.originalUrl"] = Bound(WebUtility.HtmlDecode(candidateUrl), 2048);
+        var description = metadata.TryGetValue("header.subject", out var subject) && !string.IsNullOrWhiteSpace(subject)
+            ? Bound(subject, 200000)
+            : "Imported from a user-provided LinkedIn alert.";
+        var contentHash = HashJob(externalId, title, description, canonicalUrl, metadata);
+        jobs[externalId] = new(externalId, title, null, description, null, null, null, canonicalUrl, contentHash, metadata);
+    }
+
+    private static bool TryCanonicalize(string value, out string externalId, out string canonicalUrl)
+    {
+        externalId = canonicalUrl = string.Empty;
+        if (!Uri.TryCreate(WebUtility.HtmlDecode(value), UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https") ||
+            !(string.Equals(uri.Host, "linkedin.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".linkedin.com", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var match = JobPathPattern.Match(uri.AbsolutePath);
+        if (!match.Success) return false;
+        externalId = match.Groups["id"].Value;
+        canonicalUrl = $"https://www.linkedin.com/jobs/view/{externalId}";
+        return true;
+    }
+
+    private static string? FindPreviousLine(string body, int index)
+    {
+        var before = body[..Math.Clamp(index, 0, body.Length)].Replace("\r\n", "\n", StringComparison.Ordinal);
+        foreach (var line in before.Split('\n').Reverse())
+        {
+            var candidate = CleanText(line);
+            if (candidate.Length == 0 || candidate.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+            return candidate;
+        }
+        return null;
+    }
+
+    private static string CleanText(string value)
+    {
+        var withoutTags = TagPattern.Replace(WebUtility.HtmlDecode(value), " ");
+        return Bound(WhitespacePattern.Replace(withoutTags, " ").Trim(), 200);
+    }
+
+    private static string HashJob(string externalId, string title, string description, string url, IReadOnlyDictionary<string, string> metadata)
+    {
+        var canonical = string.Join('\n', new[] { externalId, title, description, url }
+            .Concat(metadata.Select(item => item.Key + "=" + item.Value)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+    }
+
+    private static string? GetHeader(IReadOnlyDictionary<string, string> headers, string name, int maximum) =>
+        headers.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value) ? Bound(value.Trim(), maximum) : null;
+
+    private static string? GetParameter(string value, string name)
+    {
+        foreach (var part in value.Split(';').Skip(1))
+        {
+            var separator = part.IndexOf('=');
+            if (separator < 1 || !string.Equals(part[..separator].Trim(), name, StringComparison.OrdinalIgnoreCase)) continue;
+            return part[(separator + 1)..].Trim().Trim('"');
+        }
+        return null;
+    }
+
+    private static string Bound(string value, int maximum) => value.Length <= maximum ? value : value[..maximum];
+
+    private sealed record MessagePart(IReadOnlyDictionary<string, string> Headers, string Body);
+}

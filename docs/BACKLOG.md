@@ -1,5 +1,5 @@
 # JobPilot backlog
-CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02 and CP03 are merged. TEMPLATE-001 is deferred by the owner and non-blocking. Execute in dependency order, with owner-reviewed PRs.
+CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03 and CP04 are merged. CP05 is in review. TEMPLATE-001 is deferred by the owner and non-blocking. Execute in dependency order, with owner-reviewed PRs.
 | ID | Scope | Dependencies |
 |---|---|---|
 | CP00 | Template bootstrap — merged | None |
@@ -9,8 +9,8 @@ CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02 and CP03 are merged. TEMPLATE-001
 | CP01-R01 | Candidate profile quality improvement — merged (PR #9) | TECH-002 |
 | CP02 | Resume management — merged (PR #11) | CP01-R01 |
 | CP03 | Search profiles — merged (PR #13) | CP01-R01, CP02 |
-| CP04 | Greenhouse discovery | CP03 |
-| CP05 | LinkedIn alert import | CP04 |
+| CP04 | Greenhouse discovery — merged (PR #14) | CP03 |
+| CP05 | LinkedIn alert import — in review | CP04 |
 | CP06 | Background jobs | CP04 |
 | CP07 | Filtering and deduplication | CP03, CP04 |
 | CP08 | AI matching | CP02, CP07 |

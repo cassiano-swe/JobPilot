@@ -17,6 +17,6 @@ public sealed class JobsController(ListJobsHandler handler) : ControllerBase
         var jobs = await handler.HandleAsync(owner, limit, offset, cancellationToken);
         return Ok(jobs.Select(j => new JobResponse(j.Id, j.Version.ToString(CultureInfo.InvariantCulture), j.Board,
             j.ExternalId, j.Title, j.Company, j.Description, j.Remote, j.PublishedAt, j.Salary, j.Url,
-            j.ContentHash, j.CreatedAt, j.UpdatedAt)));
+            j.ContentHash, j.CreatedAt, j.UpdatedAt, j.Metadata)));
     }
 }
