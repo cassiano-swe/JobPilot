@@ -15,13 +15,14 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly Regex AnchorPattern = new("<a\\b[^>]*\\bhref\\s*=\\s*(?:\"(?<url>[^\"]+)\"|'(?<url>[^']+)'|(?<url>[^\\s>]+))[^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
     private static readonly Regex UrlPattern = new("https?://[^\\s<>\"']+", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-    private static readonly Regex JobPathPattern = new("/jobs/view/(?:[^/?#]*-)?(?<id>[0-9]{5,20})(?:/|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+    private static readonly Regex JobPathPattern = new("^/jobs/view/(?:[^/?#]*-)?(?<id>[0-9]{5,20})/?$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     private static readonly Regex TagPattern = new("<[^>]+>", RegexOptions.Singleline, TimeSpan.FromSeconds(1));
     private static readonly Regex WhitespacePattern = new("\\s+", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     public async Task<ParsedLinkedInAlert> ParseAsync(Stream content, string? sourceFileName, CancellationToken cancellationToken)
     {
         var bytes = await ReadBoundedAsync(content, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         string raw;
         try { raw = StrictUtf8.GetString(bytes); }
         catch (DecoderFallbackException) { throw new InvalidLinkedInAlertException("The alert must use valid UTF-8 text."); }
@@ -30,11 +31,12 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         var message = ParsePart(raw);
         var bodies = new List<string>();
         var partCount = 0;
-        ExtractBodies(message.Headers, message.Body, bodies, ref partCount, 0);
+        ExtractBodies(message.Headers, message.Body, bodies, ref partCount, 0, cancellationToken);
         if (bodies.Count == 0) bodies.Add(message.Body);
 
         var metadata = BuildMetadata(message.Headers, sourceFileName);
-        var jobs = ExtractJobs(bodies, metadata);
+        var jobs = ExtractJobs(bodies, metadata, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         return new(
             Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
             GetHeader(message.Headers, "message-id", 255),
@@ -71,6 +73,24 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         if (separator < 0) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
 
         var headerBlock = value[..separator];
+        var lines = headerBlock.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var hasMailHeader = false;
+        var hasPreviousHeader = false;
+        foreach (var line in lines)
+        {
+            if (line.StartsWith(' ') || line.StartsWith('\t'))
+            {
+                if (!hasPreviousHeader) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+                continue;
+            }
+            var colon = line.IndexOf(':');
+            if (colon < 1 || colon > 100 || !line[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ||
+                line.AsSpan(colon + 1).StartsWith("//", StringComparison.Ordinal))
+                return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+            hasPreviousHeader = true;
+            hasMailHeader |= line[..colon].ToLowerInvariant() is "from" or "to" or "subject" or "date" or "message-id" or "mime-version" or "content-type" or "content-transfer-encoding";
+        }
+        if (!hasMailHeader) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
         var headers = ParseHeaders(headerBlock);
         return headers.Count == 0
             ? new(headers, value)
@@ -102,8 +122,9 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         return headers;
     }
 
-    private static void ExtractBodies(IReadOnlyDictionary<string, string> headers, string body, List<string> bodies, ref int partCount, int depth)
+    private static void ExtractBodies(IReadOnlyDictionary<string, string> headers, string body, List<string> bodies, ref int partCount, int depth, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (depth > 4 || ++partCount > LinkedInAlertLimits.MaximumMimeParts)
             throw new InvalidLinkedInAlertException("The alert contains too many MIME parts.");
 
@@ -116,30 +137,36 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
             {
                 if (segment.StartsWith("--", StringComparison.Ordinal)) break;
                 var part = ParsePart(segment.TrimStart('\r', '\n'));
-                ExtractBodies(part.Headers, part.Body, bodies, ref partCount, depth + 1);
+                ExtractBodies(part.Headers, part.Body, bodies, ref partCount, depth + 1, cancellationToken);
             }
             return;
         }
 
         if (!contentType.StartsWith("text/plain", StringComparison.OrdinalIgnoreCase) &&
             !contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return;
-        bodies.Add(DecodeBody(body, GetHeader(headers, "content-transfer-encoding", 100), GetParameter(contentType, "charset")));
+        bodies.Add(DecodeBody(body, GetHeader(headers, "content-transfer-encoding", 100), GetParameter(contentType, "charset"), cancellationToken));
     }
 
-    private static string DecodeBody(string body, string? transferEncoding, string? charset)
+    private static string DecodeBody(string body, string? transferEncoding, string? charset, CancellationToken cancellationToken)
     {
         try
         {
             byte[] bytes = transferEncoding?.Trim().ToLowerInvariant() switch
             {
                 "base64" => Convert.FromBase64String(string.Concat(body.Where(character => !char.IsWhiteSpace(character)))),
-                "quoted-printable" => DecodeQuotedPrintable(body),
-                _ => Encoding.UTF8.GetBytes(body)
+                "quoted-printable" => DecodeQuotedPrintable(body, cancellationToken),
+                null or "" or "7bit" or "8bit" or "binary" => Encoding.UTF8.GetBytes(body),
+                _ => throw new InvalidLinkedInAlertException("The alert contains an unsupported MIME encoding.")
             };
+            cancellationToken.ThrowIfCancellationRequested();
             if (bytes.Length > LinkedInAlertLimits.MaximumBytes) throw new InvalidLinkedInAlertException();
-            return string.Equals(charset?.Trim(' ', '"'), "iso-8859-1", StringComparison.OrdinalIgnoreCase)
-                ? Encoding.Latin1.GetString(bytes)
-                : StrictUtf8.GetString(bytes);
+            return charset?.Trim(' ', '"').ToLowerInvariant() switch
+            {
+                null or "" or "utf-8" or "utf8" => StrictUtf8.GetString(bytes),
+                "iso-8859-1" => Encoding.Latin1.GetString(bytes),
+                "us-ascii" => Encoding.GetEncoding("us-ascii", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(bytes),
+                _ => throw new InvalidLinkedInAlertException("The alert contains an unsupported character set.")
+            };
         }
         catch (Exception exception) when (exception is FormatException or DecoderFallbackException)
         {
@@ -147,14 +174,16 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         }
     }
 
-    private static byte[] DecodeQuotedPrintable(string value)
+    private static byte[] DecodeQuotedPrintable(string value, CancellationToken cancellationToken)
     {
         var input = Encoding.UTF8.GetBytes(value);
         using var output = new MemoryStream();
         for (var index = 0; index < input.Length; index++)
         {
-            if (input[index] == '=' && index + 1 < input.Length)
+            if ((index & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if (input[index] == '=')
             {
+                if (index + 1 >= input.Length) throw new InvalidLinkedInAlertException("The alert contains invalid MIME encoding.");
                 if (input[index + 1] == '\n') { index++; continue; }
                 if (input[index + 1] == '\r' && index + 2 < input.Length && input[index + 2] == '\n') { index += 2; continue; }
                 if (index + 2 < input.Length && TryDecodeHex(input[index + 1], input[index + 2], out var decoded))
@@ -163,6 +192,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
                     index += 2;
                     continue;
                 }
+                throw new InvalidLinkedInAlertException("The alert contains invalid MIME encoding.");
             }
             output.WriteByte(input[index]);
         }
@@ -197,15 +227,22 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         return metadata;
     }
 
-    private static IReadOnlyList<ProviderJob> ExtractJobs(IEnumerable<string> bodies, IReadOnlyDictionary<string, string> alertMetadata)
+    private static IReadOnlyList<ProviderJob> ExtractJobs(IEnumerable<string> bodies, IReadOnlyDictionary<string, string> alertMetadata, CancellationToken cancellationToken)
     {
         var jobs = new Dictionary<string, ProviderJob>(StringComparer.Ordinal);
         foreach (var body in bodies)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (Match anchor in AnchorPattern.Matches(body))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 AddJob(jobs, WebUtility.HtmlDecode(anchor.Groups["url"].Value), CleanText(anchor.Groups["text"].Value), body, anchor.Index, alertMetadata);
+            }
             foreach (Match link in UrlPattern.Matches(WebUtility.HtmlDecode(body)))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 AddJob(jobs, link.Value.TrimEnd('.', ',', ';', ')', ']', '}'), null, body, link.Index, alertMetadata);
+            }
         }
         return jobs.Values.OrderBy(job => job.ExternalId, StringComparer.Ordinal).ToArray();
     }

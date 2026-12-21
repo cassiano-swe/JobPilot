@@ -3,6 +3,7 @@ using JobPilot.Application.Abstractions.Jobs;
 using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
 using Npgsql;
 using NpgsqlTypes;
+using JobPilot.Application.Exceptions;
 
 namespace JobPilot.Infrastructure.Persistence.Repositories;
 
@@ -20,6 +21,10 @@ public sealed class LinkedInAlertRepository(NpgsqlDataSource source) : ILinkedIn
             ownerLock.Parameters.AddWithValue("owner", NpgsqlDbType.Uuid, owner);
             if (await ownerLock.ExecuteScalarAsync(cancellationToken) is null) return null;
         }
+
+        await ValidateMetadataAsync(connection, transaction, alert.Metadata, cancellationToken);
+        foreach (var job in alert.Jobs)
+            await ValidateMetadataAsync(connection, transaction, job.Metadata ?? new Dictionary<string, string>(), cancellationToken);
 
         await using (var existing = new NpgsqlCommand("SELECT job_count FROM linkedin_alert_imports WHERE user_id = @owner AND content_hash = @hash", connection, transaction))
         {
@@ -122,4 +127,19 @@ public sealed class LinkedInAlertRepository(NpgsqlDataSource source) : ILinkedIn
     }
 
     private static string Serialize(IReadOnlyDictionary<string, string> metadata) => JsonSerializer.Serialize(metadata);
+
+    private static async Task ValidateMetadataAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyDictionary<string, string> metadata, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT octet_length(CAST(@metadata AS jsonb)::text)", connection, transaction);
+        command.Parameters.AddWithValue("metadata", NpgsqlDbType.Jsonb, Serialize(metadata));
+        try
+        {
+            if ((int)(await command.ExecuteScalarAsync(cancellationToken))! > 100000)
+                throw new InvalidLinkedInAlertException("The alert metadata exceeds the allowed limit.");
+        }
+        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.InvalidTextRepresentation or PostgresErrorCodes.UntranslatableCharacter)
+        {
+            throw new InvalidLinkedInAlertException("The alert metadata is invalid.");
+        }
+    }
 }

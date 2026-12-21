@@ -32,9 +32,11 @@ public sealed class JobDiscoveryController(RunJobDiscoveryHandler handler, Impor
     public async Task<IActionResult> ImportLinkedInAlert([FromForm] LinkedInAlertImportRequest request, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var owner)) return Unauthorized();
-        var hasText = !string.IsNullOrWhiteSpace(request.Text);
-        var hasFile = request.File is not null;
-        if (hasText == hasFile)
+        var form = await Request.ReadFormAsync(cancellationToken);
+        var textCount = form.TryGetValue("text", out var values) ? values.Count : 0;
+        var fileCount = form.Files.Count;
+        if (!((textCount == 1 && fileCount == 0 && !string.IsNullOrWhiteSpace(request.Text)) ||
+              (textCount == 0 && fileCount == 1 && request.File is not null && form.Files[0].Name.Equals("file", StringComparison.OrdinalIgnoreCase))))
             throw new ValidationException([new ValidationFailure("input", "Supply exactly one text value or one .txt/.eml file.")]);
 
         if (request.File is not null)

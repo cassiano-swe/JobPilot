@@ -5,6 +5,9 @@ using System.Text;
 using System.Text.Json;
 using JobPilot.Infrastructure.Jobs;
 using JobPilot.Infrastructure.Persistence.Repositories;
+using JobPilot.Application.Exceptions;
+using JobPilot.Application.UseCases.Jobs;
+using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
 using Npgsql;
 using Xunit;
 
@@ -86,6 +89,95 @@ public sealed class LinkedInAlertTests
         Assert.Equal("Weekly remote roles", job.GetProperty("description").GetString());
         Assert.Equal("preserve-me", job.GetProperty("metadata").GetProperty("header.x-unmapped-field").GetString());
         Assert.Equal("weekly.eml", job.GetProperty("metadata").GetProperty("alert.sourceFileName").GetString());
+    }
+
+    [Fact]
+    public async Task MultiJobPlainText_ImportsBothJobs()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        using var input = TextInput("Senior .NET Developer\nhttps://www.linkedin.com/jobs/view/1234567890\n\nSoftware Architect\nhttps://www.linkedin.com/jobs/view/9876543210");
+        var response = await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("found").GetInt32());
+        Assert.Equal(2, (await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task MultipartCardinality_RejectsDuplicatesAndEmptyTextWithFileWithoutPersistence()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        using (var duplicateText = TextInput(Alert))
+        {
+            duplicateText.Add(new StringContent(Alert), "text");
+            await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", duplicateText), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        }
+        using (var duplicateFile = FileInput(Encoding.UTF8.GetBytes(Alert), "one.txt", "text/plain"))
+        {
+            duplicateFile.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(Alert)), "file", "two.txt");
+            await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", duplicateFile), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        }
+        using (var emptyTextAndFile = FileInput(Encoding.UTF8.GetBytes(Alert), "one.txt", "text/plain"))
+        {
+            emptyTextAndFile.Add(new StringContent(""), "text");
+            await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", emptyTextAndFile), HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        }
+        await using var counts = scenario.Source.CreateCommand("SELECT (SELECT count(*) FROM linkedin_alert_imports), (SELECT count(*) FROM job_postings)");
+        await using var reader = await counts.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(0, reader.GetInt64(0));
+        Assert.Equal(0, reader.GetInt64(1));
+    }
+
+    [Fact]
+    public async Task MetadataByteLimit_RejectsOversizedUnicodeWithoutPartialWrites()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var headers = string.Join("\n", Enumerable.Range(0, 48).Select(i => $"X-Field-{i}: {new string('é', 1200)}"));
+        using var input = TextInput($"Subject: roles\n{headers}\n\n{Alert}");
+        await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input), HttpStatusCode.BadRequest, "INVALID_LINKEDIN_ALERT");
+        await using var counts = scenario.Source.CreateCommand("SELECT (SELECT count(*) FROM linkedin_alert_imports), (SELECT count(*) FROM job_postings), (SELECT count(*) FROM job_sources WHERE provider = 'linkedin-alert')");
+        await using var reader = await counts.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(0, reader.GetInt64(0));
+        Assert.Equal(0, reader.GetInt64(1));
+        Assert.Equal(0, reader.GetInt64(2));
+    }
+
+    [Theory]
+    [InlineData("Content-Transfer-Encoding: gzip\n\nignored")]
+    [InlineData("Content-Transfer-Encoding: quoted-printable\n\ninvalid=XX")]
+    [InlineData("Content-Type: text/plain; charset=unsupported\n\nignored")]
+    public async Task InvalidMimeEncoding_ReturnsSafe400(string input)
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        using var form = TextInput(input);
+        await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", form), HttpStatusCode.BadRequest, "INVALID_LINKEDIN_ALERT");
+    }
+
+    [Fact]
+    public async Task MetadataBound_UsesPostgresJsonbBytesForAlertAndPosting()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var repository = new LinkedInAlertRepository(scenario.Source);
+        async Task<Dictionary<string, string>> BuildMetadata(int targetBytes)
+        {
+            var prefix = "é\\\"";
+            await using var size = scenario.Source.CreateCommand("SELECT octet_length(CAST(@value AS jsonb)::text)");
+            size.Parameters.AddWithValue("value", NpgsqlTypes.NpgsqlDbType.Jsonb, JsonSerializer.Serialize(new Dictionary<string, string> { ["x"] = prefix }));
+            var initial = (int)(await size.ExecuteScalarAsync())!;
+            return new() { ["x"] = prefix + new string('a', targetBytes - initial) };
+        }
+        var near = await BuildMetadata(100000);
+        var tooLarge = await BuildMetadata(100001);
+        var job = new ProviderJob("1234567", "Engineer", null, "", null, null, null, "https://linkedin.com/jobs/view/1234567", new string('a', 64), new Dictionary<string, string>());
+        var valid = new ParsedLinkedInAlert(new string('b', 64), null, null, null, near, [job]);
+        Assert.NotNull(await repository.ImportAsync(TestJwt.UserId, valid, default));
+        var badAlert = valid with { ContentHash = new string('c', 64), Metadata = tooLarge };
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => repository.ImportAsync(TestJwt.UserId, badAlert, default));
+        var badJob = valid with { ContentHash = new string('d', 64), Metadata = new Dictionary<string, string>(), Jobs = [job with { Metadata = tooLarge }] };
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => repository.ImportAsync(TestJwt.UserId, badJob, default));
+        await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM linkedin_alert_imports");
+        Assert.Equal(1L, (long)(await count.ExecuteScalarAsync())!);
     }
 
     [Fact]

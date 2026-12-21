@@ -23,6 +23,41 @@ public sealed class LinkedInAlertParserTests
     }
 
     [Fact]
+    public async Task PlainText_BlankLinesBetweenJobs_RetainsBoth()
+    {
+        var alert = await ParseAsync("Senior .NET Developer\nhttps://www.linkedin.com/jobs/view/1234567890\n\nSoftware Architect\nhttps://www.linkedin.com/jobs/view/9876543210");
+        Assert.Equal(2, alert.Jobs.Count);
+        Assert.Contains(alert.Jobs, j => j.ExternalId == "1234567890");
+        Assert.Contains(alert.Jobs, j => j.ExternalId == "9876543210");
+    }
+
+    [Theory]
+    [InlineData("https://www.linkedin.com/example/jobs/view/1234567890")]
+    [InlineData("https://www.linkedin.com/jobs/view/1234567890/extra")]
+    public async Task NonDirectJobPaths_AreIgnored(string url)
+    {
+        Assert.Empty((await ParseAsync(url)).Jobs);
+    }
+
+    [Theory]
+    [InlineData("https://www.linkedin.com/jobs/view/1234567890/")]
+    [InlineData("https://www.linkedin.com/jobs/view/developer-1234567890?trk=test")]
+    public async Task DirectJobPaths_AreCanonicalized(string url)
+    {
+        Assert.Equal("https://www.linkedin.com/jobs/view/1234567890", Assert.Single((await ParseAsync(url)).Jobs).Url);
+    }
+
+    [Theory]
+    [InlineData("Content-Transfer-Encoding: gzip\nContent-Type: text/plain; charset=utf-8\n\nhello")]
+    [InlineData("Content-Type: text/plain; charset=unsupported\n\nhello")]
+    [InlineData("Content-Transfer-Encoding: quoted-printable\n\ninvalid=GG")]
+    [InlineData("Content-Transfer-Encoding: quoted-printable\n\ninvalid=")]
+    public async Task UnsupportedOrInvalidMimeEncoding_IsRejected(string text)
+    {
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => ParseAsync(text));
+    }
+
+    [Fact]
     public async Task MultipartEml_DecodesMimeAndRetainsUnknownHeaders()
     {
         const string eml = """
@@ -106,6 +141,24 @@ public sealed class LinkedInAlertParserTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parser.ParseAsync(new MemoryStream(Encoding.UTF8.GetBytes("text")), null, cancellation.Token));
+    }
+
+    [Fact]
+    public async Task CancellationAfterRead_StopsProcessing()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await using var stream = new CancelAtEndStream(Encoding.UTF8.GetBytes("https://linkedin.com/jobs/view/1234567"), cancellation);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parser.ParseAsync(stream, null, cancellation.Token));
+    }
+
+    private sealed class CancelAtEndStream(byte[] bytes, CancellationTokenSource cancellation) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var count = await base.ReadAsync(buffer, cancellationToken);
+            if (count == 0) cancellation.Cancel();
+            return count;
+        }
     }
 
     private async Task<JobPilot.Application.UseCases.Jobs.LinkedInAlerts.ParsedLinkedInAlert> ParseAsync(string value, string? fileName = null) =>
