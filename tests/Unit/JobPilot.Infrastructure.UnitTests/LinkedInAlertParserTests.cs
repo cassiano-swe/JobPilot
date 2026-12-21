@@ -63,6 +63,21 @@ public sealed class LinkedInAlertParserTests
     }
 
     [Fact]
+    public async Task HeaderLimit_FoldedDiscardedHeader_DoesNotFailOrAlterPreviousHeader()
+    {
+        var headers = string.Join("\r\n", Enumerable.Range(0, LinkedInAlertLimits.MaximumHeaders - 1)
+            .Select(i => $"X-Test-{i}: value-{i}"));
+        var eml = $"Subject: preserved\r\n{headers}\r\nX-Discarded: ignored\r\n continuation\r\n fake-header: discarded\r\n\r\nEngineer\r\nhttps://www.linkedin.com/jobs/view/1234567";
+
+        var alert = await ParseAsync(eml, "alert.eml");
+
+        Assert.Equal("preserved", alert.Subject);
+        Assert.Equal("value-48", alert.Metadata["header.x-test-48"]);
+        Assert.DoesNotContain("header.x-discarded", alert.Metadata.Keys);
+        Assert.Equal("1234567", Assert.Single(alert.Jobs).ExternalId);
+    }
+
+    [Fact]
     public async Task NonLinkedInAndRedirectLinks_AreIgnored()
     {
         var alert = await ParseAsync("https://example.test/jobs/view/1234567\nhttps://lnkd.in/example");

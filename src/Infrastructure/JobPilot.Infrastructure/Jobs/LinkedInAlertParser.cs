@@ -83,17 +83,20 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         string? current = null;
         foreach (var line in block.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            if ((line.StartsWith(' ') || line.StartsWith('\t')) && current is not null)
+            if (line.StartsWith(' ') || line.StartsWith('\t'))
             {
-                headers[current] = Bound(headers[current] + " " + line.Trim(), MaximumHeaderValueLength);
+                if (current is not null)
+                    headers[current] = Bound(headers[current] + " " + line.Trim(), MaximumHeaderValueLength);
                 continue;
             }
+            current = null;
             var colon = line.IndexOf(':');
             if (colon is < 1 or > 100) continue;
             var name = line[..colon].Trim();
             if (!name.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) continue;
-            current = name.ToLowerInvariant();
-            if (headers.Count >= LinkedInAlertLimits.MaximumHeaders && !headers.ContainsKey(current)) continue;
+            var normalizedName = name.ToLowerInvariant();
+            if (headers.Count >= LinkedInAlertLimits.MaximumHeaders && !headers.ContainsKey(normalizedName)) continue;
+            current = normalizedName;
             headers[current] = Bound(line[(colon + 1)..].Trim(), MaximumHeaderValueLength);
         }
         return headers;
