@@ -5,6 +5,9 @@ using JobPilot.WebApi.Middleware;
 using JobPilot.WebApi.Extensions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi.Models;
+using Hangfire;
+using Hangfire.PostgreSql;
+using JobPilot.WebApi.BackgroundJobs;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton(service => JwtSettings.Load(service.GetRequiredService<IConfiguration>()));
@@ -19,6 +22,27 @@ builder.Services.Configure<ApiBehaviorOptions>(options => options.InvalidModelSt
 });
 builder.Services.AddHealthChecks();
 builder.Services.AddInfrastructure(builder.Configuration);
+var backgroundJobs = builder.Configuration.GetSection(BackgroundJobSettings.SectionName).Get<BackgroundJobSettings>() ?? new();
+if (backgroundJobs.Enabled)
+{
+    _ = backgroundJobs.ResolveTimeZone();
+    var postgres = builder.Configuration.GetConnectionString("Postgres")
+        ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured.");
+    builder.Services.AddHangfire(configuration => configuration
+        .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+        .UseSimpleAssemblyNameTypeSerializer()
+        .UseRecommendedSerializerSettings()
+        .UsePostgreSqlStorage(
+            options => options.UseNpgsqlConnection(postgres),
+            new PostgreSqlStorageOptions
+            {
+                SchemaName = "hangfire",
+                PrepareSchemaIfNecessary = true,
+                EnableTransactionScopeEnlistment = true
+            }));
+    builder.Services.AddHangfireServer(options => options.WorkerCount = 1);
+    builder.Services.AddScoped<ScheduledJobDiscoveryJob>();
+}
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => { var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? []; if (origins.Length > 0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod(); }));
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<JwtSettings>((options, jwt) =>
@@ -40,9 +64,27 @@ builder.Services.AddSwaggerGen(options =>
 });
 var app = builder.Build();
 _ = app.Services.GetRequiredService<JwtSettings>();
+if (backgroundJobs.Enabled)
+{
+    var manager = app.Services.GetRequiredService<IRecurringJobManager>();
+    manager.AddOrUpdate<ScheduledJobDiscoveryJob>(
+        BackgroundJobSettings.RecurringJobId,
+        job => job.RunAsync(CancellationToken.None),
+        backgroundJobs.Cron,
+        new RecurringJobOptions { TimeZone = backgroundJobs.ResolveTimeZone() });
+}
 app.UseMiddleware<RequestLoggingMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
-if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+    if (backgroundJobs.Enabled)
+        app.MapHangfireDashboard("/hangfire", new DashboardOptions
+        {
+            Authorization = [new DevelopmentDashboardAuthorizationFilter()]
+        }).AllowAnonymous();
+}
 app.UseRouting();
 app.UseCors();
 app.UseStatusCodePages(async statusContext =>

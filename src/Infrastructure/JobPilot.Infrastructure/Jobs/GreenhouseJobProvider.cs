@@ -12,7 +12,6 @@ namespace JobPilot.Infrastructure.Jobs;
 public sealed partial class GreenhouseJobProvider : IJobProvider
 {
     private const int MaxBytes = 5 * 1024 * 1024;
-    private static readonly SemaphoreSlim Gate = new(2, 2);
     private readonly HttpClient client;
     public IReadOnlyList<string> Boards { get; }
 
@@ -28,34 +27,60 @@ public sealed partial class GreenhouseJobProvider : IJobProvider
     public async Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken)
     {
         if (!Boards.Contains(board, StringComparer.Ordinal)) throw new JobProviderException();
-        await Gate.WaitAsync(cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            try
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true");
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode)
+                throw new JobProviderException(IsTransient(response.StatusCode), GetRetryAfter(response));
+            if (response.Content.Headers.ContentLength > MaxBytes) throw new JobProviderException();
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[8192];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, timeout.Token)) != 0)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, $"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true");
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes) throw new JobProviderException();
-                await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-                using var buffer = new MemoryStream();
-                var chunk = new byte[8192];
-                int read;
-                while ((read = await stream.ReadAsync(chunk, timeout.Token)) != 0)
-                {
-                    if (buffer.Length + read > MaxBytes) throw new JobProviderException();
-                    await buffer.WriteAsync(chunk.AsMemory(0, read), timeout.Token);
-                }
-                buffer.Position = 0;
-                using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: timeout.Token);
-                return Parse(document.RootElement);
+                if (buffer.Length + read > MaxBytes) throw new JobProviderException();
+                await buffer.WriteAsync(chunk.AsMemory(0, read), timeout.Token);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new JobProviderException(); }
-            catch (Exception e) when (e is HttpRequestException or IOException or JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
-            { throw new JobProviderException(); }
+            buffer.Position = 0;
+            using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: timeout.Token);
+            return Parse(document.RootElement);
         }
-        finally { Gate.Release(); }
+        catch (JobProviderException) { throw; }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new JobProviderException(isTransient: true);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            throw new JobProviderException(isTransient: true);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
+        {
+            throw new JobProviderException();
+        }
+    }
+
+    private static bool IsTransient(HttpStatusCode statusCode) => statusCode is
+        HttpStatusCode.TooManyRequests or
+        HttpStatusCode.InternalServerError or
+        HttpStatusCode.BadGateway or
+        HttpStatusCode.ServiceUnavailable or
+        HttpStatusCode.GatewayTimeout;
+
+    private static TimeSpan? GetRetryAfter(HttpResponseMessage response)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter?.Delta is { } delta) return delta < TimeSpan.Zero ? TimeSpan.Zero : delta;
+        if (retryAfter?.Date is { } date)
+        {
+            var delay = date - DateTimeOffset.UtcNow;
+            return delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
+        }
+        return null;
     }
 
     private static IReadOnlyList<ProviderJob> Parse(JsonElement root)

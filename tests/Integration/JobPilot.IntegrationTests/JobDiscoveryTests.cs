@@ -66,7 +66,19 @@ public sealed class JobDiscoveryTests
     }
 
     [Fact]
-    public async Task ConcurrentRuns_OlderResponseCompletingLast_DoesNotOverwriteNewerRun()
+    public async Task ProviderFailure_DoesNotPreventRemainingSourceFromCommitting()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync(new PartiallyFailingProvider());
+
+        var response = await scenario.Owner.PostAsync("/api/job-discovery/run", null);
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        var job = Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray());
+        Assert.Equal("successful", job.GetProperty("board").GetString());
+    }
+
+    [Fact]
+    public async Task ConcurrentRuns_SecondRunSkipsBusySourceWithoutOverwritingFirst()
     {
         var provider = new OrderedProvider();
         await using var scenario = await ResumeApiScenario.CreateAsync(provider);
@@ -75,11 +87,12 @@ public sealed class JobDiscoveryTests
         await provider.FirstStarted.Task.WaitAsync(timeout.Token);
         var second = await scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(0, (await second.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).GetProperty("received").GetInt32());
         provider.ReleaseFirst.SetResult();
         Assert.Equal(HttpStatusCode.OK, (await first).StatusCode);
         var list = await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs", timeout.Token);
         Assert.Single(list.EnumerateArray());
-        Assert.Equal("New", list[0].GetProperty("title").GetString());
+        Assert.Equal("Old", list[0].GetProperty("title").GetString());
         Assert.Equal("1", list[0].GetProperty("version").GetString());
     }
 
@@ -129,6 +142,28 @@ public sealed class JobDiscoveryTests
         provider.ReleaseFirst.SetResult();
         Assert.Equal(HttpStatusCode.OK, (await run).StatusCode);
         Assert.Empty((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs", timeout.Token)).EnumerateArray());
+        await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_postings");
+        Assert.Equal(0L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
+    }
+
+    [Fact]
+    public async Task Run_OwnerDeactivatedDuringFetch_DoesNotPersistResponse()
+    {
+        var provider = new OrderedProvider();
+        await using var scenario = await ResumeApiScenario.CreateAsync(provider);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
+        await provider.FirstStarted.Task.WaitAsync(timeout.Token);
+        await using (var deactivate = scenario.Source.CreateCommand("UPDATE users SET active = FALSE WHERE id = @owner"))
+        {
+            deactivate.Parameters.AddWithValue("owner", TestJwt.UserId);
+            await deactivate.ExecuteNonQueryAsync(timeout.Token);
+        }
+        provider.ReleaseFirst.SetResult();
+
+        var response = await run;
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(0, (await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).GetProperty("received").GetInt32());
         await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_postings");
         Assert.Equal(0L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
     }
@@ -243,5 +278,18 @@ public sealed class JobDiscoveryTests
             if (board == "deleted") throw new JobProviderException();
             return Task.FromResult<IReadOnlyList<ProviderJob>>([new("1", "Active", null, "", null, null, null, "https://example.test/1", new string('A', 64))]);
         }
+    }
+
+    private sealed class PartiallyFailingProvider : IJobProvider
+    {
+        public IReadOnlyList<string> Boards => ["failed", "successful"];
+
+        public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken) =>
+            board == "failed"
+                ? Task.FromException<IReadOnlyList<ProviderJob>>(new JobProviderException())
+                : Task.FromResult<IReadOnlyList<ProviderJob>>([
+                    new("1", "Successful", null, "", null, null, null,
+                        "https://example.test/1", new string('A', 64))
+                ]);
     }
 }

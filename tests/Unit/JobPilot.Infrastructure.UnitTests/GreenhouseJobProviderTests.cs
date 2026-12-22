@@ -27,14 +27,15 @@ public sealed class GreenhouseJobProviderTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.TooManyRequests)]
-    [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.ServiceUnavailable)]
-    [InlineData(HttpStatusCode.Redirect)]
-    public async Task Fetch_ProviderFailure_ReturnsSafeException(HttpStatusCode status)
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(HttpStatusCode.Redirect, false)]
+    public async Task Fetch_ProviderFailure_ReturnsSafeClassifiedException(HttpStatusCode status, bool transient)
     {
         var exception = await Assert.ThrowsAsync<JobProviderException>(() => Create(status, "sensitive").FetchAsync("example", default));
         Assert.DoesNotContain("sensitive", exception.Message);
+        Assert.Equal(transient, exception.IsTransient);
     }
 
     [Theory]
