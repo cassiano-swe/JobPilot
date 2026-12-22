@@ -31,6 +31,14 @@ public sealed class LinkedInAlertParserTests
         Assert.Contains(alert.Jobs, j => j.ExternalId == "9876543210");
     }
 
+    [Fact]
+    public async Task PlainTextHeaderLikeParagraph_RemainsPlainText()
+    {
+        var alert = await ParseAsync("Experience: ten years\nInvalid header-like text\n\nSenior Engineer\nhttps://www.linkedin.com/jobs/view/1234567890");
+
+        Assert.Equal("1234567890", Assert.Single(alert.Jobs).ExternalId);
+    }
+
     [Theory]
     [InlineData("https://www.linkedin.com/example/jobs/view/1234567890")]
     [InlineData("https://www.linkedin.com/jobs/view/1234567890/extra")]
@@ -151,6 +159,20 @@ public sealed class LinkedInAlertParserTests
     public async Task MalformedMultipartStructure_IsRejectedWithoutPlainTextFallback(string body)
     {
         var eml = $"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=jobs\n\n{body}";
+
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => ParseAsync(eml, "alert.eml"));
+    }
+
+    [Fact]
+    public async Task IdentifiedMimeMessageWithMalformedHeader_IsRejectedWithoutPlainTextFallback()
+    {
+        const string eml = """
+            MIME-Version: 1.0
+            Content-Type: multipart/alternative; boundary=jobs
+            Invalid header
+
+            https://www.linkedin.com/jobs/view/1234567890
+            """;
 
         await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => ParseAsync(eml, "alert.eml"));
     }

@@ -78,28 +78,41 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
 
         var headerBlock = value[..separator];
         var lines = headerBlock.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var hasMailHeader = false;
+        var hasMailHeader = lines.Any(line =>
+            TryGetHeaderName(line, out var name) && IsMailHeader(name));
+        if (!hasMailHeader) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+
         var hasPreviousHeader = false;
         foreach (var line in lines)
         {
             if (line.StartsWith(' ') || line.StartsWith('\t'))
             {
-                if (!hasPreviousHeader) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+                if (!hasPreviousHeader) throw new InvalidLinkedInAlertException("The alert contains malformed MIME headers.");
                 continue;
             }
-            var colon = line.IndexOf(':');
-            if (colon < 1 || colon > 100 || !line[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ||
-                line.AsSpan(colon + 1).StartsWith("//", StringComparison.Ordinal))
-                return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+            if (!TryGetHeaderName(line, out _))
+                throw new InvalidLinkedInAlertException("The alert contains malformed MIME headers.");
             hasPreviousHeader = true;
-            hasMailHeader |= line[..colon].ToLowerInvariant() is "from" or "to" or "subject" or "date" or "message-id" or "mime-version" or "content-type" or "content-transfer-encoding";
         }
-        if (!hasMailHeader) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
         var headers = ParseHeaders(headerBlock);
         return headers.Count == 0
             ? new(headers, value)
             : new(headers, value[(separator + separatorLength)..]);
     }
+
+    private static bool TryGetHeaderName(string line, out string name)
+    {
+        name = string.Empty;
+        if (line.StartsWith(' ') || line.StartsWith('\t')) return false;
+        var colon = line.IndexOf(':');
+        if (colon < 1 || colon > 100 || !line[..colon].All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_') ||
+            line.AsSpan(colon + 1).StartsWith("//", StringComparison.Ordinal)) return false;
+        name = line[..colon].ToLowerInvariant();
+        return true;
+    }
+
+    private static bool IsMailHeader(string name) =>
+        name is "from" or "to" or "subject" or "date" or "message-id" or "mime-version" or "content-type" or "content-transfer-encoding";
 
     private static Dictionary<string, string> ParseHeaders(string block)
     {

@@ -95,6 +95,16 @@ public sealed class LinkedInAlertTests
     public async Task EmlImport_RejectsMalformedMultipartAndAcceptsRawIso88591Body()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();
+        const string malformedHeaders = """
+            MIME-Version: 1.0
+            Content-Type: multipart/alternative; boundary=jobs
+            Invalid header
+
+            https://www.linkedin.com/jobs/view/1234567890
+            """;
+        using (var input = FileInput(Encoding.ASCII.GetBytes(malformedHeaders), "malformed-headers.eml", "message/rfc822"))
+            await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input), HttpStatusCode.BadRequest, "INVALID_LINKEDIN_ALERT");
+
         const string malformed = """
             MIME-Version: 1.0
             Content-Type: multipart/alternative; boundary=jobs
