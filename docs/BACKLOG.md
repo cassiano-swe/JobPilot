@@ -11,7 +11,7 @@ CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03 and CP04 are merged. CP05 i
 | CP03 | Search profiles — merged (PR #13) | CP01-R01, CP02 |
 | CP04 | Greenhouse discovery — merged (PR #14) | CP03 |
 | CP05 | LinkedIn alert import — in review (PR #15) | CP04 |
-| CP06 | Background jobs | CP04 |
+| CP06 | Background jobs — design approved, implementation pending | CP04 |
 | CP07 | Filtering and deduplication | CP03, CP04 |
 | CP08 | AI matching | CP02, CP07 |
 | CP09 | Application preparation | CP08 |
@@ -19,6 +19,8 @@ CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03 and CP04 are merged. CP05 i
 | CP11 | Angular frontend | CP01–10 |
 | CP12 | Release validation | CP00–11 |
 | SEC-001 | Isolate public PDF parsing | CP02; before public upload |
+| SEC-002 | Hangfire dashboard production security review | CP06; review before production |
+| TECH-003 | Job discovery execution feedback — non-blocking | CP06 |
 | TEMPLATE-001 | SuperApp evolution — deferred, non-blocking | CP01-R01; explicit owner reactivation |
 | LEGAL-001 | Decide licensing | Owner approval |
 
@@ -42,3 +44,9 @@ Deferred by owner on 2026-12-14; no target date. Does not block CP02, CP03 or su
 
 ## SEC-001 — Isolate public PDF parsing
 Required before Resume upload is exposed to untrusted public users; does not block CP02 in its current provisioned development scope. Move parsing to a separately killable worker/process with OS CPU and memory limits, a hard timeout and bounded queue/concurrency. Preserve the existing byte, page and extracted-text limits. Requires an owner-reviewed design and PR before public exposure.
+
+## SEC-002 — Hangfire dashboard production security
+Priority: High. Status: Pending. Depends on CP06. Review before production; production dashboard exposure is prohibited until separately approved security controls are implemented and reviewed. CP06 exposes the dashboard only in local Development. The review may retain the dashboard disabled in production; it need not enable it. Does not block subsequent development checkpoints. See [specification](specifications/SEC-002-hangfire-dashboard-production-security.md).
+
+## TECH-003 — Job discovery execution feedback
+Priority: Low. Status: Pending. Depends on CP06. Improve the manual discovery response to distinguish processed, failed and lock-skipped sources. Preserve the existing CP04 HTTP contract until a separately reviewed change. Does not block later checkpoints or production deployment. See [specification](specifications/TECH-003-job-discovery-execution-feedback.md).
