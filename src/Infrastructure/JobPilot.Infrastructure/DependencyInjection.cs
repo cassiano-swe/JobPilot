@@ -27,6 +27,7 @@ using Npgsql;
 using JobPilot.Application.Abstractions.Jobs;
 using JobPilot.Application.UseCases.Jobs;
 using JobPilot.Infrastructure.Jobs;
+using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
 
 namespace JobPilot.Infrastructure;
 
@@ -41,12 +42,15 @@ public static class DependencyInjection
         services.AddScoped<IResumeRepository, ResumeRepository>();
         services.AddScoped<ISearchProfileRepository, SearchProfileRepository>();
         services.AddScoped<IJobRepository, JobRepository>();
+        services.AddScoped<ILinkedInAlertRepository, LinkedInAlertRepository>();
+        services.AddSingleton<ILinkedInAlertParser, LinkedInAlertParser>();
         services.AddSingleton<IJobProvider>(service => new GreenhouseJobProvider(
             new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan },
             service.GetRequiredService<IConfiguration>()));
         services.AddScoped<JobPaginationValidator>();
         services.AddScoped<RunJobDiscoveryHandler>();
         services.AddScoped<ListJobsHandler>();
+        services.AddScoped<ImportLinkedInAlertHandler>();
         services.AddSingleton<IPdfTextExtractor, PdfTextExtractor>();
         services.AddScoped<CandidateProfileValidator>();
         services.AddScoped<CreateCandidateProfileHandler>();

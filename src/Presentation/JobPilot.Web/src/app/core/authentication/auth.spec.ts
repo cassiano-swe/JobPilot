@@ -144,6 +144,7 @@ describe('Authentication', () => {
       ['DELETE', '/business-api/api/search-profiles/00000000-0000-0000-0000-000000000001?version=1'],
       ['GET', '/business-api/api/jobs?limit=50'],
       ['POST', '/business-api/api/job-discovery/run'],
+      ['POST', '/business-api/api/job-discovery/linkedin-alerts'],
     ]) {
       client.request(method, url).subscribe();
       const resumeRequest = http.expectOne({ method, url });
@@ -166,6 +167,8 @@ describe('Authentication', () => {
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/search-profiles')).toBeFalse();
     expect(config.isProtectedBusinessUrl('/business-api/api/jobs-other')).toBeFalse();
     expect(config.isProtectedBusinessUrl('/business-api/api/job-discovery/run-other')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('/business-api/api/job-discovery/linkedin-alerts')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/job-discovery-other/linkedin-alerts')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/jobs')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/job-discovery/run')).toBeFalse();
   });

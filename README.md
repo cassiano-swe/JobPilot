@@ -84,6 +84,7 @@ docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_
 docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/010_create_search_profiles.sql
 docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/011_create_job_sources.sql
 docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/012_job_discovery_order.sql
+docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/migrations/013_linkedin_alert_imports.sql
 ```
 
 ## User persistence
@@ -168,3 +169,13 @@ For a host-run business API, export the same indexed variables in its terminal b
 5. For an authorized live smoke test, repeat discovery and confirm that unchanged external identities do not create duplicate postings or increment their versions. A later provider error returns safe HTTP 502 (`JOB_PROVIDER_ERROR`); earlier boards may already have committed.
 
 There is no discovery UI, scheduled execution, Search Profile filtering, or expired-job reconciliation in CP04. Unknown company, remote status, publication date and salary remain null. Provider descriptions are untrusted HTML and must be rendered as text or sanitized. Automated tests must use fake provider responses, never live boards.
+
+## LinkedIn alert import (CP05)
+
+Apply migration 013 after 012. Authenticated `POST /api/job-discovery/linkedin-alerts` accepts `multipart/form-data` containing exactly one `text` field or one `.txt`/`.eml` `file`, with a 1 MiB content limit. Supported file media types are `text/plain`, `message/rfc822`, and `application/octet-stream`. The response is `{"found":1,"duplicate":false}`; an exact repeated alert for the same owner returns the original count with `duplicate:true`.
+
+Parsing is local and never follows links or contacts LinkedIn. Only direct HTTP(S) URLs on `linkedin.com` or its subdomains with a `/jobs/view/...` identity are accepted and canonicalized. MIME plain-text/HTML, base64, quoted-printable, bounded headers, and unknown top-level headers are supported. Unknown headers and original URLs remain reviewable in each posting's `metadata`; the raw message is discarded. Inputs without supported job links return 422 `LINKEDIN_ALERT_NO_JOBS`, while malformed or unsupported inputs return a safe 400 error.
+
+Supported MIME transfer encodings are 7bit, 8bit, binary, base64 and quoted-printable; supported character sets are UTF-8, US-ASCII and ISO-8859-1, including raw 8bit ISO-8859-1 bodies. Unsupported encodings and malformed quoted-printable are rejected. Multipart MIME requires complete opening and closing delimiter lines; boundary-like text inside a body is not a delimiter, and malformed structures are rejected rather than reinterpreted as plain text. Technical MIME headers remain available for decoding independently of the 50 retained metadata-header limit. Alert and posting metadata are validated against the database's 100,000-byte JSONB text limit before any import writes. Multipart requests must provide exactly one text field or one file.
+
+Imports are owner-scoped and transactional. A permanent owner/content hash makes exact input idempotent, and the fixed `linkedin-alert`/`manual` source reuses CP04 postings. Deleted sources, postings, or retained import history are never revived. Job lists expose the bounded metadata object. Mailbox access, background polling, arbitrary redirects, LinkedIn scraping, submissions, and an Angular business UI remain out of scope and require separate approval/checkpoints.

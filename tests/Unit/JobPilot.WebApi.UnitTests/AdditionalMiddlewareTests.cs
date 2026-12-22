@@ -40,7 +40,8 @@ public class AdditionalMiddlewareTests
         Assert.DoesNotContain("private-id", string.Join(" ", entry.Values.Values));
     }
 
-    [Fact] public async Task LogsCancellationAsWarningAndPropagates()
+    [Fact]
+    public async Task LogsCancellationAsWarningAndPropagates()
     {
         var logger = new CaptureLogger<RequestLoggingMiddleware>();
         var context = new DefaultHttpContext();
@@ -50,7 +51,8 @@ public class AdditionalMiddlewareTests
         Assert.Equal(499, Assert.Single(logger.Entries).Values["StatusCode"]);
     }
 
-    [Fact] public async Task ValidationFailureProducesTraceableProblem()
+    [Fact]
+    public async Task ValidationFailureProducesTraceableProblem()
     {
         var context = new DefaultHttpContext(); context.TraceIdentifier = "trace-456"; context.Response.Body = new MemoryStream();
         var middleware = new ExceptionHandlingMiddleware(_ => throw new ValidationException("invalid"), new CaptureLogger<ExceptionHandlingMiddleware>());
@@ -62,7 +64,8 @@ public class AdditionalMiddlewareTests
         Assert.Contains("trace-456", body); Assert.Contains("Validation failed", body);
     }
 
-    [Fact] public async Task StartedResponsePropagatesExceptionWithoutRewriting()
+    [Fact]
+    public async Task StartedResponsePropagatesExceptionWithoutRewriting()
     {
         var context = new DefaultHttpContext();
         var responseFeature = Substitute.For<IHttpResponseFeature>();
@@ -90,7 +93,24 @@ public class AdditionalMiddlewareTests
         Assert.Equal("resume-trace", body.RootElement.GetProperty("traceId").GetString());
     }
 
-    [Fact] public async Task ExceptionCancellationIsPropagated()
+    [Theory]
+    [InlineData("invalid", 400, "INVALID_LINKEDIN_ALERT")]
+    [InlineData("empty", 422, "LINKEDIN_ALERT_NO_JOBS")]
+    public async Task LinkedInAlertFailuresProduceSafeTraceableProblems(string failure, int status, string errorCode)
+    {
+        Exception exception = failure == "invalid" ? new InvalidLinkedInAlertException() : new LinkedInAlertNoJobsException();
+        var context = new DefaultHttpContext { TraceIdentifier = "linkedin-trace" };
+        context.Response.Body = new MemoryStream();
+        await new ExceptionHandlingMiddleware(_ => throw exception, new CaptureLogger<ExceptionHandlingMiddleware>()).InvokeAsync(context);
+        Assert.Equal(status, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Equal(errorCode, body.RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal("linkedin-trace", body.RootElement.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task ExceptionCancellationIsPropagated()
     {
         using var cts = new CancellationTokenSource(); cts.Cancel();
         var context = new DefaultHttpContext { RequestAborted = cts.Token };
