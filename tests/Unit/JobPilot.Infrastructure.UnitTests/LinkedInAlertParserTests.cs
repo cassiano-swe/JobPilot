@@ -39,6 +39,25 @@ public sealed class LinkedInAlertParserTests
         Assert.Equal("1234567890", Assert.Single(alert.Jobs).ExternalId);
     }
 
+    [Fact]
+    public async Task PlainTextWithGenericDateHeader_RetainsBothJobs()
+    {
+        const string alert = """
+            Senior .NET Developer
+            Date: December 22, 2026
+            https://www.linkedin.com/jobs/view/1234567890
+
+            Software Architect
+            https://www.linkedin.com/jobs/view/9876543210
+            """;
+
+        var parsed = await ParseAsync(alert);
+
+        Assert.Equal(2, parsed.Jobs.Count);
+        Assert.Contains(parsed.Jobs, job => job.ExternalId == "1234567890");
+        Assert.Contains(parsed.Jobs, job => job.ExternalId == "9876543210");
+    }
+
     [Theory]
     [InlineData("https://www.linkedin.com/example/jobs/view/1234567890")]
     [InlineData("https://www.linkedin.com/jobs/view/1234567890/extra")]

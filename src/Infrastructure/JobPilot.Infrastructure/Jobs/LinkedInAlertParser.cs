@@ -33,7 +33,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         var raw = Encoding.Latin1.GetString(bytes);
         if (string.IsNullOrWhiteSpace(raw)) throw new InvalidLinkedInAlertException("The alert content is required.");
 
-        var message = ParsePart(raw);
+        var message = ParsePart(raw, string.Equals(Path.GetExtension(sourceFileName), ".eml", StringComparison.OrdinalIgnoreCase));
         var bodies = new List<string>();
         var partCount = 0;
         ExtractBodies(message.Headers, message.Body, bodies, ref partCount, 0, cancellationToken);
@@ -65,7 +65,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         return buffer.ToArray();
     }
 
-    private static MessagePart ParsePart(string value)
+    private static MessagePart ParsePart(string value, bool emlFile = false)
     {
         var separator = value.IndexOf("\r\n\r\n", StringComparison.Ordinal);
         var separatorLength = 4;
@@ -78,9 +78,11 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
 
         var headerBlock = value[..separator];
         var lines = headerBlock.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var hasMailHeader = lines.Any(line =>
-            TryGetHeaderName(line, out var name) && IsMailHeader(name));
-        if (!hasMailHeader) return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
+        var hasTechnicalMimeHeader = lines.Any(line =>
+            TryGetHeaderName(line, out var name) && TechnicalHeaders.Contains(name));
+        var startsWithMailHeader = TryGetHeaderName(lines[0], out var firstHeaderName) && IsMailHeader(firstHeaderName);
+        if (!emlFile && !hasTechnicalMimeHeader && !startsWithMailHeader)
+            return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), value);
 
         var hasPreviousHeader = false;
         foreach (var line in lines)

@@ -130,7 +130,7 @@ public sealed class LinkedInAlertTests
     public async Task MultiJobPlainText_ImportsBothJobs()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();
-        using var input = TextInput("Senior .NET Developer\nhttps://www.linkedin.com/jobs/view/1234567890\n\nSoftware Architect\nhttps://www.linkedin.com/jobs/view/9876543210");
+        using var input = TextInput("Senior .NET Developer\nDate: December 22, 2026\nhttps://www.linkedin.com/jobs/view/1234567890\n\nSoftware Architect\nhttps://www.linkedin.com/jobs/view/9876543210");
         var response = await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("found").GetInt32());
