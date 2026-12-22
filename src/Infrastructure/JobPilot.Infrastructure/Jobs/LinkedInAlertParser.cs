@@ -12,6 +12,13 @@ namespace JobPilot.Infrastructure.Jobs;
 public sealed class LinkedInAlertParser : ILinkedInAlertParser
 {
     private const int MaximumHeaderValueLength = 1500;
+    private const int MaximumRawHeaderValueLength = MaximumHeaderValueLength * 4;
+    private static readonly HashSet<string> TechnicalHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "content-type",
+        "content-transfer-encoding",
+        "mime-version"
+    };
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly Regex AnchorPattern = new("<a\\b[^>]*\\bhref\\s*=\\s*(?:\"(?<url>[^\"]+)\"|'(?<url>[^']+)'|(?<url>[^\\s>]+))[^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
     private static readonly Regex UrlPattern = new("https?://[^\\s<>\"']+", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
@@ -23,16 +30,13 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
     {
         var bytes = await ReadBoundedAsync(content, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        string raw;
-        try { raw = StrictUtf8.GetString(bytes); }
-        catch (DecoderFallbackException) { throw new InvalidLinkedInAlertException("The alert must use valid UTF-8 text."); }
+        var raw = Encoding.Latin1.GetString(bytes);
         if (string.IsNullOrWhiteSpace(raw)) throw new InvalidLinkedInAlertException("The alert content is required.");
 
         var message = ParsePart(raw);
         var bodies = new List<string>();
         var partCount = 0;
         ExtractBodies(message.Headers, message.Body, bodies, ref partCount, 0, cancellationToken);
-        if (bodies.Count == 0) bodies.Add(message.Body);
 
         var metadata = BuildMetadata(message.Headers, sourceFileName);
         var jobs = ExtractJobs(bodies, metadata, cancellationToken);
@@ -100,13 +104,14 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
     private static Dictionary<string, string> ParseHeaders(string block)
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var retainedMetadataCount = 0;
         string? current = null;
         foreach (var line in block.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
             if (line.StartsWith(' ') || line.StartsWith('\t'))
             {
                 if (current is not null)
-                    headers[current] = Bound(headers[current] + " " + line.Trim(), MaximumHeaderValueLength);
+                    headers[current] = Bound(headers[current] + " " + line.Trim(), MaximumRawHeaderValueLength);
                 continue;
             }
             current = null;
@@ -115,11 +120,23 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
             var name = line[..colon].Trim();
             if (!name.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) continue;
             var normalizedName = name.ToLowerInvariant();
-            if (headers.Count >= LinkedInAlertLimits.MaximumHeaders && !headers.ContainsKey(normalizedName)) continue;
+            var isTechnical = TechnicalHeaders.Contains(normalizedName);
+            if (!isTechnical && !headers.ContainsKey(normalizedName))
+            {
+                if (retainedMetadataCount >= LinkedInAlertLimits.MaximumHeaders) continue;
+                retainedMetadataCount++;
+            }
             current = normalizedName;
-            headers[current] = Bound(line[(colon + 1)..].Trim(), MaximumHeaderValueLength);
+            headers[current] = Bound(line[(colon + 1)..].Trim(), MaximumRawHeaderValueLength);
         }
+        foreach (var name in headers.Keys.ToArray()) headers[name] = Bound(DecodeHeaderText(headers[name]), MaximumHeaderValueLength);
         return headers;
+    }
+
+    private static string DecodeHeaderText(string value)
+    {
+        try { return StrictUtf8.GetString(Encoding.Latin1.GetBytes(value)); }
+        catch (DecoderFallbackException) { return value; }
     }
 
     private static void ExtractBodies(IReadOnlyDictionary<string, string> headers, string body, List<string> bodies, ref int partCount, int depth, CancellationToken cancellationToken)
@@ -133,10 +150,9 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         {
             var boundary = GetParameter(contentType, "boundary");
             if (string.IsNullOrWhiteSpace(boundary)) throw new InvalidLinkedInAlertException("The multipart alert boundary is missing.");
-            foreach (var segment in body.Split("--" + boundary, StringSplitOptions.None).Skip(1))
+            foreach (var segment in ParseMultipartSegments(body, boundary, cancellationToken))
             {
-                if (segment.StartsWith("--", StringComparison.Ordinal)) break;
-                var part = ParsePart(segment.TrimStart('\r', '\n'));
+                var part = ParsePart(segment);
                 ExtractBodies(part.Headers, part.Body, bodies, ref partCount, depth + 1, cancellationToken);
             }
             return;
@@ -147,6 +163,54 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         bodies.Add(DecodeBody(body, GetHeader(headers, "content-transfer-encoding", 100), GetParameter(contentType, "charset"), cancellationToken));
     }
 
+    private static IReadOnlyList<string> ParseMultipartSegments(string body, string boundary, CancellationToken cancellationToken)
+    {
+        const string boundarySymbols = "'()+_,-./:=?";
+        if (boundary.Length is < 1 or > 70 || boundary.EndsWith(' ') ||
+            boundary.Any(character => !char.IsAsciiLetterOrDigit(character) && character != ' ' && !boundarySymbols.Contains(character)))
+            throw new InvalidLinkedInAlertException("The multipart alert boundary is invalid.");
+
+        var delimiter = "--" + boundary;
+        var closingDelimiter = delimiter + "--";
+        var normalized = body.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var segments = new List<string>();
+        var current = new StringBuilder();
+        var opened = false;
+        var closed = false;
+        var lineNumber = 0;
+
+        foreach (var line in normalized.Split('\n'))
+        {
+            if ((lineNumber++ & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var delimiterCandidate = line.TrimEnd(' ', '\t');
+            if (string.Equals(delimiterCandidate, delimiter, StringComparison.Ordinal))
+            {
+                if (opened) segments.Add(CompleteSegment(current));
+                opened = true;
+                current.Clear();
+                continue;
+            }
+            if (string.Equals(delimiterCandidate, closingDelimiter, StringComparison.Ordinal))
+            {
+                if (!opened) throw new InvalidLinkedInAlertException("The multipart alert structure is invalid.");
+                segments.Add(CompleteSegment(current));
+                closed = true;
+                break;
+            }
+            if (opened) current.Append(line).Append('\n');
+        }
+
+        if (!opened || !closed || segments.Count == 0)
+            throw new InvalidLinkedInAlertException("The multipart alert structure is invalid.");
+        return segments;
+    }
+
+    private static string CompleteSegment(StringBuilder segment)
+    {
+        if (segment.Length > 0) segment.Length--;
+        return segment.ToString();
+    }
+
     private static string DecodeBody(string body, string? transferEncoding, string? charset, CancellationToken cancellationToken)
     {
         try
@@ -155,7 +219,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
             {
                 "base64" => Convert.FromBase64String(string.Concat(body.Where(character => !char.IsWhiteSpace(character)))),
                 "quoted-printable" => DecodeQuotedPrintable(body, cancellationToken),
-                null or "" or "7bit" or "8bit" or "binary" => Encoding.UTF8.GetBytes(body),
+                null or "" or "7bit" or "8bit" or "binary" => Encoding.Latin1.GetBytes(body),
                 _ => throw new InvalidLinkedInAlertException("The alert contains an unsupported MIME encoding.")
             };
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,7 +240,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
 
     private static byte[] DecodeQuotedPrintable(string value, CancellationToken cancellationToken)
     {
-        var input = Encoding.UTF8.GetBytes(value);
+        var input = Encoding.Latin1.GetBytes(value);
         using var output = new MemoryStream();
         for (var index = 0; index < input.Length; index++)
         {

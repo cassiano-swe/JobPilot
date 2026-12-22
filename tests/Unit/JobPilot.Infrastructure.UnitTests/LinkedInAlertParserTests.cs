@@ -113,6 +113,71 @@ public sealed class LinkedInAlertParserTests
     }
 
     [Fact]
+    public async Task TechnicalHeaderAfterMetadataLimit_IsStillValidated()
+    {
+        var headers = string.Join("\r\n", Enumerable.Range(0, LinkedInAlertLimits.MaximumHeaders)
+            .Select(i => $"X-Test-{i}: value-{i}"));
+        var eml = $"Subject: alert\r\n{headers}\r\nContent-Transfer-Encoding: gzip\r\n\r\nhttps://www.linkedin.com/jobs/view/1234567";
+
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => ParseAsync(eml, "alert.eml"));
+    }
+
+    [Fact]
+    public async Task MultipartBoundarySequenceInsideContent_IsNotTreatedAsDelimiter()
+    {
+        const string eml = """
+            MIME-Version: 1.0
+            Content-Type: multipart/alternative; boundary="jobs"
+
+            --jobs
+            Content-Type: text/plain; charset=utf-8
+
+            Engineer prefix--jobs suffix
+            https://www.linkedin.com/jobs/view/1234567
+            --jobs--
+            epilogue
+            """;
+
+        var job = Assert.Single((await ParseAsync(eml, "alert.eml")).Jobs);
+
+        Assert.Equal("1234567", job.ExternalId);
+        Assert.Equal("Engineer prefix--jobs suffix", job.Title);
+    }
+
+    [Theory]
+    [InlineData("https://www.linkedin.com/jobs/view/1234567")]
+    [InlineData("--jobs\nContent-Type: text/plain\n\nhttps://www.linkedin.com/jobs/view/1234567")]
+    [InlineData("--jobs--")]
+    public async Task MalformedMultipartStructure_IsRejectedWithoutPlainTextFallback(string body)
+    {
+        var eml = $"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=jobs\n\n{body}";
+
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => ParseAsync(eml, "alert.eml"));
+    }
+
+    [Theory]
+    [InlineData("bad[boundary]")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task InvalidMultipartBoundary_IsRejected(string boundary)
+    {
+        var eml = $"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=\"{boundary}\"\n\n--{boundary}\n\ntext\n--{boundary}--";
+
+        await Assert.ThrowsAsync<InvalidLinkedInAlertException>(() => ParseAsync(eml, "alert.eml"));
+    }
+
+    [Fact]
+    public async Task RawIso88591Body_IsDecodedUsingDeclaredCharset()
+    {
+        var headers = Encoding.ASCII.GetBytes("Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n");
+        var body = Encoding.Latin1.GetBytes("Engenheiro sênior\r\nhttps://www.linkedin.com/jobs/view/1234567");
+        await using var stream = new MemoryStream([.. headers, .. body]);
+
+        var alert = await parser.ParseAsync(stream, "alert.eml", default);
+
+        Assert.Equal("Engenheiro sênior", Assert.Single(alert.Jobs).Title);
+    }
+
+    [Fact]
     public async Task NonLinkedInAndRedirectLinks_AreIgnored()
     {
         var alert = await ParseAsync("https://example.test/jobs/view/1234567\nhttps://lnkd.in/example");

@@ -92,6 +92,31 @@ public sealed class LinkedInAlertTests
     }
 
     [Fact]
+    public async Task EmlImport_RejectsMalformedMultipartAndAcceptsRawIso88591Body()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        const string malformed = """
+            MIME-Version: 1.0
+            Content-Type: multipart/alternative; boundary=jobs
+
+            --jobs
+            Content-Type: text/plain
+
+            https://www.linkedin.com/jobs/view/1234567
+            """;
+        using (var input = FileInput(Encoding.ASCII.GetBytes(malformed), "malformed.eml", "message/rfc822"))
+            await AssertProblemAsync(await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input), HttpStatusCode.BadRequest, "INVALID_LINKEDIN_ALERT");
+
+        var headers = Encoding.ASCII.GetBytes("Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n");
+        var body = Encoding.Latin1.GetBytes("Engenheiro sênior\r\nhttps://www.linkedin.com/jobs/view/7654321");
+        using (var input = FileInput([.. headers, .. body], "latin1.eml", "message/rfc822"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input)).StatusCode);
+
+        var job = Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray());
+        Assert.Equal("Engenheiro sênior", job.GetProperty("title").GetString());
+    }
+
+    [Fact]
     public async Task MultiJobPlainText_ImportsBothJobs()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();
