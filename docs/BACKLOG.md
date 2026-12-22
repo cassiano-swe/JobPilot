@@ -10,7 +10,7 @@ CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03 and CP04 are merged. CP05 i
 | CP02 | Resume management — merged (PR #11) | CP01-R01 |
 | CP03 | Search profiles — merged (PR #13) | CP01-R01, CP02 |
 | CP04 | Greenhouse discovery — merged (PR #14) | CP03 |
-| CP05 | LinkedIn alert import — in review (PR #15) | CP04 |
+| CP05 | LinkedIn alert import — merged (PR #15) | CP04 |
 | CP06 | Background jobs — design approved, implementation pending | CP04 |
 | CP07 | Filtering and deduplication | CP03, CP04 |
 | CP08 | AI matching | CP02, CP07 |
