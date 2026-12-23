@@ -96,6 +96,22 @@ public sealed class JobDiscoveryTests
     }
 
     [Fact]
+    public async Task PersistenceFailure_ReturnsSafeInternalError_AndCommitsLaterSource()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync(new InvalidDataProvider());
+        var response = await scenario.Owner.PostAsync("/api/job-discovery/run", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("JOB_PROVIDER_ERROR", body);
+        Assert.DoesNotContain("value too long", body, StringComparison.OrdinalIgnoreCase);
+        var jobs = await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs");
+        Assert.Equal("successful", Assert.Single(jobs.EnumerateArray()).GetProperty("board").GetString());
+        await using var command = scenario.Source.CreateCommand("SELECT last_import_attempt FROM job_sources WHERE user_id = @owner AND board = 'failed'");
+        command.Parameters.AddWithValue("owner", TestJwt.UserId);
+        Assert.Equal(0L, (long)(await command.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
     public async Task ConcurrentRuns_SecondRunSkipsBusySourceWithoutOverwritingFirst()
     {
         var provider = new OrderedProvider();
@@ -309,5 +325,15 @@ public sealed class JobDiscoveryTests
                     new("1", "Successful", null, "", null, null, null,
                         "https://example.test/1", new string('A', 64))
                 ]);
+    }
+
+    private sealed class InvalidDataProvider : IJobProvider
+    {
+        public IReadOnlyList<string> Boards => ["failed", "successful"];
+        public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ProviderJob>>([
+                new("1", board == "failed" ? new string('x', 201) : "Valid", null, "", null, null, null,
+                    "https://example.test/1", new string('A', 64))
+            ]);
     }
 }

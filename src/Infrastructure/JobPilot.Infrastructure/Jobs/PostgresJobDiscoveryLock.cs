@@ -8,39 +8,34 @@ namespace JobPilot.Infrastructure.Jobs;
 
 public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDiscoveryLock, IAsyncDisposable
 {
-    private readonly SemaphoreSlim admission = new(2, 2);
+    private readonly JobDiscoveryAdmission admission = new();
     private readonly ConcurrentDictionary<long, byte> localKeys = new();
-    private int waiting;
 
     public async ValueTask DisposeAsync()
     {
-        admission.Dispose();
         await source.DisposeAsync();
     }
 
-    public async Task<IJobDiscoveryLease?> TryAcquireAsync(
+    public Task<IJobDiscoveryLease?> TryAcquireAsync(
         Guid owner,
         string provider,
         string sourceIdentity,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => AcquireAsync(owner, provider, sourceIdentity, false, cancellationToken);
+
+    public Task<IJobDiscoveryLease?> TryAcquireScheduledAsync(Guid owner, string provider, string sourceIdentity, CancellationToken cancellationToken) =>
+        AcquireAsync(owner, provider, sourceIdentity, true, cancellationToken);
+
+    private async Task<IJobDiscoveryLease?> AcquireAsync(Guid owner, string provider, string sourceIdentity, bool scheduled, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var key = JobDiscoveryLockKey.Create(owner, provider, sourceIdentity);
-        if (!localKeys.TryAdd(key, 0)) return null;
+        if (localKeys.ContainsKey(key)) return null;
         var acquired = false;
+        var registered = false;
         NpgsqlConnection? connection = null;
         try
         {
-            if (!await admission.WaitAsync(0, cancellationToken))
-            {
-                if (Interlocked.Increment(ref waiting) > 32)
-                {
-                    Interlocked.Decrement(ref waiting);
-                    throw new JobDiscoveryCapacityException();
-                }
-                try { await admission.WaitAsync(cancellationToken); }
-                finally { Interlocked.Decrement(ref waiting); }
-            }
+            await admission.AcquireAsync(scheduled, cancellationToken);
             acquired = true;
             connection = await source.OpenConnectionAsync(cancellationToken);
             await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
@@ -49,16 +44,17 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
             {
                 await connection.DisposeAsync();
                 admission.Release();
-                localKeys.TryRemove(key, out _);
                 return null;
             }
+            localKeys.TryAdd(key, 0);
+            registered = true;
             return new Lease(connection, key, admission, localKeys);
         }
         catch
         {
             if (connection is not null) await connection.DisposeAsync();
             if (acquired) admission.Release();
-            localKeys.TryRemove(key, out _);
+            if (registered) localKeys.TryRemove(key, out _);
             throw;
         }
     }
@@ -67,14 +63,14 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
     {
         private readonly NpgsqlConnection connection;
         private readonly long key;
-        private readonly SemaphoreSlim admission;
+        private readonly JobDiscoveryAdmission admission;
         private readonly ConcurrentDictionary<long, byte> localKeys;
         private readonly CancellationTokenSource monitorCancellation = new();
         private readonly CancellationTokenSource connectionLost = new();
         private readonly Task monitor;
         private bool disposed;
 
-        public Lease(NpgsqlConnection connection, long key, SemaphoreSlim admission, ConcurrentDictionary<long, byte> localKeys)
+        public Lease(NpgsqlConnection connection, long key, JobDiscoveryAdmission admission, ConcurrentDictionary<long, byte> localKeys)
         {
             this.connection = connection;
             this.key = key;

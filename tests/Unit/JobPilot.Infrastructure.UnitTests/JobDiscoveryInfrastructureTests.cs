@@ -70,6 +70,20 @@ public sealed class JobDiscoveryInfrastructureTests
     }
 
     [Fact]
+    public async Task ResilientProvider_CancellationDuringBackoff_DoesNotRetry()
+    {
+        var raw = new ScriptedProvider(new JobProviderException(true, TimeSpan.FromSeconds(5)), Array.Empty<ProviderJob>());
+        var delay = new SignallingDelay();
+        var provider = new ResilientJobProvider(raw, new ExternalRequestGate(), delay, TimeProvider.System);
+        using var cancellation = new CancellationTokenSource();
+        var work = provider.FetchAsync("board", cancellation.Token);
+        await delay.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work);
+        Assert.Equal(1, raw.Calls);
+    }
+
+    [Fact]
     public async Task ResilientProvider_DoesNotRetryNonTransientOrExcessiveRetryAfter()
     {
         foreach (var exception in new[]
@@ -122,6 +136,17 @@ public sealed class JobDiscoveryInfrastructureTests
         {
             Calls++;
             return Task.FromResult(true);
+        }
+    }
+
+    private sealed class SignallingDelay : IJobRetryDelay
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<bool> WaitAsync(int retryNumber, TimeSpan? retryAfter, TimeSpan remainingBudget, CancellationToken cancellationToken)
+        {
+            var pending = new JobRetryDelay().WaitAsync(retryNumber, retryAfter, remainingBudget, cancellationToken);
+            Started.TrySetResult();
+            return pending;
         }
     }
 

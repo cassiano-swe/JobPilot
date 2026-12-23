@@ -9,6 +9,43 @@ namespace JobPilot.IntegrationTests;
 public sealed class JobDiscoveryLockTests
 {
     [Fact]
+    public async Task FullManualQueue_ScheduledWaiterProgresses_WhenSameKeyManualWaiterCancels()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        var discoveryLock = new PostgresJobDiscoveryLock(source);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var manualCancellation = new CancellationTokenSource();
+        using var otherCancellation = new CancellationTokenSource();
+        var owner = Guid.NewGuid();
+        await using var first = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "held-1", timeout.Token);
+        await using var second = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "held-2", timeout.Token);
+        var waiting = discoveryLock.TryAcquireAsync(owner, "greenhouse", "same", manualCancellation.Token);
+        var others = Enumerable.Range(0, 31).Select(i =>
+            discoveryLock.TryAcquireAsync(owner, "greenhouse", $"queued-{i}", otherCancellation.Token)).ToArray();
+        await Assert.ThrowsAsync<JobPilot.Application.UseCases.Jobs.JobDiscoveryCapacityException>(() =>
+            discoveryLock.TryAcquireAsync(owner, "greenhouse", "overflow", timeout.Token));
+        var scheduled = discoveryLock.TryAcquireScheduledAsync(owner, "greenhouse", "same", timeout.Token);
+        Assert.False(scheduled.IsCompleted);
+        manualCancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        await first!.DisposeAsync();
+        await using var recovered = await scheduled.WaitAsync(timeout.Token);
+        Assert.NotNull(recovered);
+        Assert.Null(await discoveryLock.TryAcquireAsync(owner, "greenhouse", "same", timeout.Token));
+        Assert.All(others, pending => Assert.False(pending.IsCompleted));
+        otherCancellation.Cancel();
+        foreach (var pending in others) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        await recovered!.DisposeAsync();
+        await second!.DisposeAsync();
+        await using var afterFirst = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "after-1", timeout.Token);
+        await using var afterSecond = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "after-2", timeout.Token);
+        Assert.NotNull(afterFirst);
+        Assert.NotNull(afterSecond);
+    }
+
+    [Fact]
     public async Task Admission_WhenSaturated_WaitsForCapacityAndRecovers()
     {
         await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();

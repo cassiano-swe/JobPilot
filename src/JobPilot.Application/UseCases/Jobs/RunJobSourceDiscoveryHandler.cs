@@ -12,18 +12,22 @@ public sealed class RunJobSourceDiscoveryHandler(
     public async Task<JobSourceDiscoveryResult> HandleAsync(
         Guid owner,
         string board,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool scheduled = false)
     {
-        try { return await HandleCoreAsync(owner, board, cancellationToken); }
+        try { return await HandleCoreAsync(owner, board, scheduled, cancellationToken); }
         catch (JobDiscoverySourceException) { return new(JobSourceDiscoveryStatus.InfrastructureFailed, 0); }
     }
 
     private async Task<JobSourceDiscoveryResult> HandleCoreAsync(
         Guid owner,
         string board,
+        bool scheduled,
         CancellationToken cancellationToken)
     {
-        await using var lease = await discoveryLock.TryAcquireAsync(owner, ProviderName, board, cancellationToken);
+        await using var lease = scheduled
+            ? await discoveryLock.TryAcquireScheduledAsync(owner, ProviderName, board, cancellationToken)
+            : await discoveryLock.TryAcquireAsync(owner, ProviderName, board, cancellationToken);
         if (lease is null) return new(JobSourceDiscoveryStatus.Busy, 0);
 
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(

@@ -23,6 +23,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
                 InvalidResumeDocumentException => (StatusCodes.Status400BadRequest, "about:blank", "Invalid resume document", exception.Message),
                 ResumeTextRequiredException => (StatusCodes.Status422UnprocessableEntity, "about:blank", "Resume text required", exception.Message),
                 JobProviderException => (StatusCodes.Status502BadGateway, "about:blank", "Job provider unavailable", "The job provider could not complete the request."),
+                JobDiscoveryCapacityException => (StatusCodes.Status503ServiceUnavailable, "about:blank", "Job discovery busy", "Job discovery capacity is temporarily exhausted."),
                 InvalidLinkedInAlertException => (StatusCodes.Status400BadRequest, "about:blank", "Invalid LinkedIn alert", exception.Message),
                 LinkedInAlertNoJobsException => (StatusCodes.Status422UnprocessableEntity, "about:blank", "LinkedIn alert contains no jobs", exception.Message),
                 ValidationException => (StatusCodes.Status400BadRequest, "about:blank", "Validation failed", ""),
@@ -45,6 +46,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             if (exception is InvalidResumeDocumentException) problem.Extensions["errorCode"] = "INVALID_RESUME_DOCUMENT";
             if (exception is ResumeTextRequiredException) problem.Extensions["errorCode"] = "RESUME_TEXT_REQUIRED";
             if (exception is JobProviderException) problem.Extensions["errorCode"] = "JOB_PROVIDER_ERROR";
+            if (exception is JobDiscoveryCapacityException) problem.Extensions["errorCode"] = "JOB_DISCOVERY_CAPACITY";
             if (exception is InvalidLinkedInAlertException) problem.Extensions["errorCode"] = "INVALID_LINKEDIN_ALERT";
             if (exception is LinkedInAlertNoJobsException) problem.Extensions["errorCode"] = "LINKEDIN_ALERT_NO_JOBS";
             context.Response.Clear();

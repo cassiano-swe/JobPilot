@@ -23,7 +23,7 @@ public sealed class RunScheduledJobDiscoveryHandler(
                 {
                     using var scope = telemetry.BeginSource(owner, board, "scheduled");
                     var started = TimeProvider.System.GetTimestamp();
-                    var sourceResult = await sourceHandler.HandleAsync(owner, board, cancellationToken);
+                    var sourceResult = await sourceHandler.HandleAsync(owner, board, cancellationToken, scheduled: true);
                     telemetry.Record(owner, board, "scheduled", sourceResult, TimeProvider.System.GetElapsedTime(started));
                     result = result.Add(sourceResult);
                 }

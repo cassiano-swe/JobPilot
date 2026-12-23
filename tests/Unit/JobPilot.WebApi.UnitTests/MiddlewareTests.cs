@@ -31,4 +31,18 @@ public class MiddlewareTests
         context.Response.Body.Position = 0;
         Assert.DoesNotContain("secret", await new StreamReader(context.Response.Body).ReadToEndAsync());
     }
+
+    [Fact]
+    public async Task ExceptionHandler_ReturnsExplicitCapacityProblem()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => throw new JobPilot.Application.UseCases.Jobs.JobDiscoveryCapacityException(),
+            NullLogger<ExceptionHandlingMiddleware>.Instance);
+        await middleware.InvokeAsync(context);
+        Assert.Equal(503, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        Assert.Contains("JOB_DISCOVERY_CAPACITY", await new StreamReader(context.Response.Body).ReadToEndAsync());
+    }
 }

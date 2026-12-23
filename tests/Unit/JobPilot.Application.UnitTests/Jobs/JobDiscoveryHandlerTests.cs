@@ -118,6 +118,8 @@ public sealed class JobDiscoveryHandlerTests
         var discoveryLock = Substitute.For<IJobDiscoveryLock>();
         discoveryLock.TryAcquireAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => new TestLease());
+        discoveryLock.TryAcquireScheduledAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new TestLease());
         return discoveryLock;
     }
 
