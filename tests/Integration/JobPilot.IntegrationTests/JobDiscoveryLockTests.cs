@@ -9,6 +9,29 @@ namespace JobPilot.IntegrationTests;
 public sealed class JobDiscoveryLockTests
 {
     [Fact]
+    public async Task QueuedSameKeyHandoff_NewLeaseRemainsLocallyBusy()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        var discoveryLock = new PostgresJobDiscoveryLock(source);
+        var owner = Guid.NewGuid();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var first = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "first", timeout.Token);
+        await using var blocker = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "blocker", timeout.Token);
+        var queued = discoveryLock.TryAcquireAsync(owner, "greenhouse", "target", timeout.Token);
+        var priority = discoveryLock.TryAcquireScheduledAsync(owner, "greenhouse", "target", timeout.Token);
+        await first!.DisposeAsync();
+        await using var previous = await priority.WaitAsync(timeout.Token);
+        Assert.NotNull(previous);
+        Assert.False(queued.IsCompleted);
+        await previous!.DisposeAsync();
+        await using var current = await queued.WaitAsync(timeout.Token);
+        Assert.NotNull(current);
+        Assert.Null(await discoveryLock.TryAcquireAsync(owner, "greenhouse", "target", timeout.Token));
+    }
+
+    [Fact]
     public async Task FullManualQueue_ScheduledWaiterProgresses_WhenSameKeyManualWaiterCancels()
     {
         await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();

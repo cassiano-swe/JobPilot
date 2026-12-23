@@ -1,5 +1,4 @@
 using System.Data;
-using System.Collections.Concurrent;
 using JobPilot.Application.Abstractions.Jobs;
 using JobPilot.Application.UseCases.Jobs;
 using Npgsql;
@@ -9,7 +8,7 @@ namespace JobPilot.Infrastructure.Jobs;
 public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDiscoveryLock, IAsyncDisposable
 {
     private readonly JobDiscoveryAdmission admission = new();
-    private readonly ConcurrentDictionary<long, byte> localKeys = new();
+    private readonly JobDiscoveryLeaseRegistry localKeys = new();
 
     public async ValueTask DisposeAsync()
     {
@@ -29,9 +28,11 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
     {
         cancellationToken.ThrowIfCancellationRequested();
         var key = JobDiscoveryLockKey.Create(owner, provider, sourceIdentity);
-        if (localKeys.ContainsKey(key)) return null;
+        if (localKeys.Contains(key)) return null;
         var acquired = false;
         var registered = false;
+        var lockAttempted = false;
+        var identity = new object();
         NpgsqlConnection? connection = null;
         try
         {
@@ -40,21 +41,32 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
             connection = await source.OpenConnectionAsync(cancellationToken);
             await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
             command.Parameters.AddWithValue("key", key);
+            lockAttempted = true;
             if (await command.ExecuteScalarAsync(cancellationToken) is not true)
             {
                 await connection.DisposeAsync();
                 admission.Release();
                 return null;
             }
-            localKeys.TryAdd(key, 0);
+            localKeys.Register(key, identity);
             registered = true;
-            return new Lease(connection, key, admission, localKeys);
+            return new Lease(connection, key, identity, admission, localKeys);
         }
         catch
         {
-            if (connection is not null) await connection.DisposeAsync();
-            if (acquired) admission.Release();
-            if (registered) localKeys.TryRemove(key, out _);
+            try
+            {
+                if (connection is not null)
+                {
+                    try { if (lockAttempted) NpgsqlConnection.ClearPool(connection); }
+                    finally { await connection.DisposeAsync(); }
+                }
+            }
+            finally
+            {
+                if (registered) localKeys.Remove(key, identity);
+                if (acquired) admission.Release();
+            }
             throw;
         }
     }
@@ -64,16 +76,18 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
         private readonly NpgsqlConnection connection;
         private readonly long key;
         private readonly JobDiscoveryAdmission admission;
-        private readonly ConcurrentDictionary<long, byte> localKeys;
+        private readonly JobDiscoveryLeaseRegistry localKeys;
+        private readonly object identity;
         private readonly CancellationTokenSource monitorCancellation = new();
         private readonly CancellationTokenSource connectionLost = new();
         private readonly Task monitor;
         private bool disposed;
 
-        public Lease(NpgsqlConnection connection, long key, JobDiscoveryAdmission admission, ConcurrentDictionary<long, byte> localKeys)
+        public Lease(NpgsqlConnection connection, long key, object identity, JobDiscoveryAdmission admission, JobDiscoveryLeaseRegistry localKeys)
         {
             this.connection = connection;
             this.key = key;
+            this.identity = identity;
             this.admission = admission;
             this.localKeys = localKeys;
             connection.StateChange += ConnectionStateChanged;
@@ -87,34 +101,42 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
             if (disposed) return;
             disposed = true;
             connection.StateChange -= ConnectionStateChanged;
-            await monitorCancellation.CancelAsync();
-            try { await monitor; }
-            catch (OperationCanceledException) when (monitorCancellation.IsCancellationRequested) { }
-
             var unlocked = false;
-            if (connection.State == ConnectionState.Open)
+            try
             {
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                try
+                await monitorCancellation.CancelAsync();
+                try { await monitor; }
+                catch (OperationCanceledException) when (monitorCancellation.IsCancellationRequested) { }
+
+                if (connection.State == ConnectionState.Open)
                 {
-                    await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(@key)", connection);
-                    command.Parameters.AddWithValue("key", key);
-                    unlocked = await command.ExecuteScalarAsync(cleanup.Token) is true;
-                }
-                catch (Exception exception) when (exception is NpgsqlException or OperationCanceledException or IOException)
-                {
-                    unlocked = false;
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    try
+                    {
+                        await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(@key)", connection);
+                        command.Parameters.AddWithValue("key", key);
+                        unlocked = await command.ExecuteScalarAsync(cleanup.Token) is true;
+                    }
+                    catch (Exception exception) when (exception is NpgsqlException or OperationCanceledException or IOException)
+                    {
+                        unlocked = false;
+                    }
                 }
             }
-
-            if (!unlocked) NpgsqlConnection.ClearPool(connection);
-            try { await connection.DisposeAsync(); }
             finally
             {
-                admission.Release();
-                localKeys.TryRemove(key, out _);
-                monitorCancellation.Dispose();
-                connectionLost.Dispose();
+                try
+                {
+                    try { if (!unlocked) NpgsqlConnection.ClearPool(connection); }
+                    finally { await connection.DisposeAsync(); }
+                }
+                finally
+                {
+                    localKeys.Remove(key, identity);
+                    admission.Release();
+                    monitorCancellation.Dispose();
+                    connectionLost.Dispose();
+                }
             }
         }
 
