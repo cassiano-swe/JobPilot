@@ -11,6 +11,7 @@ public sealed record JobDiscoveryRunResult(int Received, int Processed, int Busy
         JobSourceDiscoveryStatus.Inactive => this with { Inactive = Inactive + 1 },
         JobSourceDiscoveryStatus.ProviderFailed => this with { Failed = Failed + 1 },
         JobSourceDiscoveryStatus.LeaseLost => this with { Failed = Failed + 1 },
+        JobSourceDiscoveryStatus.InfrastructureFailed => this with { Failed = Failed + 1 },
         _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
 }

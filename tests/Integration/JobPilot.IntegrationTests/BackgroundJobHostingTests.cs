@@ -42,12 +42,14 @@ public sealed class BackgroundJobHostingTests
         Assert.True((long)(await schema.ExecuteScalarAsync())! > 0);
     }
 
-    [Fact]
-    public async Task ProductionHost_DoesNotRegisterDashboardEndpoint()
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public async Task NonDevelopmentHost_DoesNotRegisterDashboardEndpoint(string environment)
     {
         await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
         await database.StartAsync();
-        await using var app = Factory(database.GetConnectionString(), "Production");
+        await using var app = Factory(database.GetConnectionString(), environment);
         using var client = app.CreateAuthenticatedClient();
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/hangfire")).StatusCode);

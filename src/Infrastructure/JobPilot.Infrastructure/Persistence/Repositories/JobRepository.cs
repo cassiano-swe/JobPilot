@@ -10,6 +10,12 @@ public sealed class JobRepository(NpgsqlDataSource source) : IJobRepository
 {
     public async Task<long?> BeginDiscoveryAsync(Guid owner, string board, CancellationToken cancellationToken)
     {
+        try { return await BeginDiscoveryCoreAsync(owner, board, cancellationToken); }
+        catch (PostgresException exception) when (IsSourceDataFailure(exception)) { throw new JobDiscoverySourceException(); }
+    }
+
+    private async Task<long?> BeginDiscoveryCoreAsync(Guid owner, string board, CancellationToken cancellationToken)
+    {
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using (var ownerLock = new NpgsqlCommand("SELECT id FROM users WHERE id = @owner AND active FOR UPDATE", connection, transaction))
@@ -36,6 +42,15 @@ public sealed class JobRepository(NpgsqlDataSource source) : IJobRepository
     }
 
     public async Task<bool> ImportAsync(Guid owner, string board, long attempt, IReadOnlyList<ProviderJob> jobs, CancellationToken cancellationToken)
+    {
+        try { return await ImportCoreAsync(owner, board, attempt, jobs, cancellationToken); }
+        catch (PostgresException exception) when (IsSourceDataFailure(exception)) { throw new JobDiscoverySourceException(); }
+    }
+
+    private static bool IsSourceDataFailure(PostgresException exception) =>
+        exception.SqlState.StartsWith("22", StringComparison.Ordinal) || exception.SqlState.StartsWith("23", StringComparison.Ordinal);
+
+    private async Task<bool> ImportCoreAsync(Guid owner, string board, long attempt, IReadOnlyList<ProviderJob> jobs, CancellationToken cancellationToken)
     {
         if (attempt <= 0) throw new ArgumentOutOfRangeException(nameof(attempt));
         await using var connection = await source.OpenConnectionAsync(cancellationToken);

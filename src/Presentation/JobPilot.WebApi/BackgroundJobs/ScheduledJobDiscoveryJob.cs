@@ -20,7 +20,14 @@ public sealed class ScheduledJobDiscoveryJob(
             ["BackgroundJobId"] = context?.BackgroundJob.Id ?? "unknown"
         });
         var started = TimeProvider.System.GetTimestamp();
-        var result = await handler.HandleAsync(cancellationToken);
+        JobDiscoveryRunResult result;
+        try { result = await handler.HandleAsync(cancellationToken); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception)
+        {
+            logger.LogError("Scheduled discovery failed due to an infrastructure error.");
+            throw new InvalidOperationException("Scheduled discovery failed.");
+        }
         logger.LogInformation(
             "Scheduled discovery completed in {ElapsedMilliseconds} ms: {Processed} processed, {Busy} busy, {Inactive} inactive, {Failed} failed, {Received} received.",
             TimeProvider.System.GetElapsedTime(started).TotalMilliseconds,
@@ -29,5 +36,7 @@ public sealed class ScheduledJobDiscoveryJob(
             result.Inactive,
             result.Failed,
             result.Received);
+        if (result.Failed > 0 && result.Processed == 0)
+            throw new InvalidOperationException("Scheduled discovery failed for all attempted sources.");
     }
 }

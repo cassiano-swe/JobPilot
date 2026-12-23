@@ -46,6 +46,30 @@ public sealed class JobDiscoveryInfrastructureTests
     }
 
     [Fact]
+    public async Task ResilientProvider_ThreeTransientFailures_StopsAfterThirdAttempt()
+    {
+        var raw = new ScriptedProvider(new JobProviderException(true), new JobProviderException(true), new JobProviderException(true));
+        var delay = new ImmediateDelay();
+        var provider = new ResilientJobProvider(raw, new ExternalRequestGate(), delay, TimeProvider.System);
+        await Assert.ThrowsAsync<JobProviderException>(() => provider.FetchAsync("board", default));
+        Assert.Equal(3, raw.Calls);
+        Assert.Equal(2, delay.Calls);
+    }
+
+    [Fact]
+    public async Task RetryDelay_RespectsLimitBudgetAndCancellation()
+    {
+        var delay = new JobRetryDelay();
+        Assert.True(await delay.WaitAsync(1, TimeSpan.Zero, TimeSpan.FromSeconds(10), default));
+        Assert.False(await delay.WaitAsync(1, TimeSpan.FromSeconds(6), TimeSpan.FromSeconds(10), default));
+        Assert.False(await delay.WaitAsync(1, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(4), default));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            delay.WaitAsync(1, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10), cancellation.Token));
+    }
+
+    [Fact]
     public async Task ResilientProvider_DoesNotRetryNonTransientOrExcessiveRetryAfter()
     {
         foreach (var exception in new[]

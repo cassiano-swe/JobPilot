@@ -28,6 +28,28 @@ public sealed class JobDiscoveryHandlerTests
     }
 
     [Fact]
+    public async Task ScheduledRun_ContinuesAfterLocalizedSourceFailure()
+    {
+        var provider = Substitute.For<IJobProvider>();
+        provider.Boards.Returns(["failed", "successful"]);
+        provider.FetchAsync("successful", Arg.Any<CancellationToken>()).Returns([Job]);
+        var owners = Substitute.For<IJobDiscoveryOwnerRepository>();
+        owners.ListActiveAsync(null, 100, Arg.Any<CancellationToken>()).Returns([Guid.NewGuid()]);
+        var repository = SuccessfulRepository();
+        repository.BeginDiscoveryAsync(Arg.Any<Guid>(), "failed", Arg.Any<CancellationToken>())
+            .Returns<Task<long?>>(_ => throw new JobDiscoverySourceException());
+        var handler = new RunScheduledJobDiscoveryHandler(provider, owners,
+            new RunJobSourceDiscoveryHandler(provider, repository, SuccessfulLock()),
+            Substitute.For<IJobDiscoveryTelemetry>());
+
+        var result = await handler.HandleAsync(default);
+
+        Assert.Equal(1, result.Failed);
+        Assert.Equal(1, result.Processed);
+        await repository.Received(1).ImportAsync(Arg.Any<Guid>(), "successful", 1, Arg.Any<IReadOnlyList<ProviderJob>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task SourceRun_SkipsBusySourceBeforeReservationOrProviderCall()
     {
         var provider = Substitute.For<IJobProvider>();

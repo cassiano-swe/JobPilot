@@ -14,6 +14,15 @@ public sealed class RunJobSourceDiscoveryHandler(
         string board,
         CancellationToken cancellationToken)
     {
+        try { return await HandleCoreAsync(owner, board, cancellationToken); }
+        catch (JobDiscoverySourceException) { return new(JobSourceDiscoveryStatus.InfrastructureFailed, 0); }
+    }
+
+    private async Task<JobSourceDiscoveryResult> HandleCoreAsync(
+        Guid owner,
+        string board,
+        CancellationToken cancellationToken)
+    {
         await using var lease = await discoveryLock.TryAcquireAsync(owner, ProviderName, board, cancellationToken);
         if (lease is null) return new(JobSourceDiscoveryStatus.Busy, 0);
 

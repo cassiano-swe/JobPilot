@@ -6,6 +6,9 @@ namespace JobPilot.Infrastructure.Jobs;
 
 public sealed class JobDiscoveryTelemetry(ILogger<JobDiscoveryTelemetry> logger) : IJobDiscoveryTelemetry
 {
+    public IDisposable? BeginSource(Guid owner, string board, string trigger) =>
+        logger.BeginScope(new Dictionary<string, object> { ["OwnerId"] = owner, ["Source"] = board, ["Trigger"] = trigger });
+
     public void Record(
         Guid owner,
         string board,

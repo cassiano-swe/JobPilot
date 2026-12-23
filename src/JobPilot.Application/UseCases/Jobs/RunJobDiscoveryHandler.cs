@@ -12,6 +12,7 @@ public sealed class RunJobDiscoveryHandler(
         var result = JobDiscoveryRunResult.Empty;
         foreach (var board in provider.Boards)
         {
+            using var scope = telemetry.BeginSource(owner, board, "manual");
             var started = TimeProvider.System.GetTimestamp();
             var sourceResult = await sourceHandler.HandleAsync(owner, board, cancellationToken);
             telemetry.Record(owner, board, "manual", sourceResult, TimeProvider.System.GetElapsedTime(started));

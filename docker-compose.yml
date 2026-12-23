@@ -52,6 +52,10 @@ services:
       Greenhouse__AuthorizedBoards__17:
       Greenhouse__AuthorizedBoards__18:
       Greenhouse__AuthorizedBoards__19:
+      BackgroundJobs__Cron:
+      BackgroundJobs__TimeZone:
+      BackgroundJobs__Enabled:
+      BackgroundJobs__DashboardTrustedPeer:
     ports:
       - "127.0.0.1:5101:8080"
     depends_on:

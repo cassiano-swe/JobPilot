@@ -10,6 +10,7 @@ using Hangfire.PostgreSql;
 using JobPilot.WebApi.BackgroundJobs;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddSimpleConsole(options => options.IncludeScopes = true);
 builder.Services.AddSingleton(service => JwtSettings.Load(service.GetRequiredService<IConfiguration>()));
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();

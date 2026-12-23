@@ -1,5 +1,7 @@
 using System.Data;
+using System.Collections.Concurrent;
 using JobPilot.Application.Abstractions.Jobs;
+using JobPilot.Application.UseCases.Jobs;
 using Npgsql;
 
 namespace JobPilot.Infrastructure.Jobs;
@@ -7,6 +9,8 @@ namespace JobPilot.Infrastructure.Jobs;
 public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDiscoveryLock, IAsyncDisposable
 {
     private readonly SemaphoreSlim admission = new(2, 2);
+    private readonly ConcurrentDictionary<long, byte> localKeys = new();
+    private int waiting;
 
     public async ValueTask DisposeAsync()
     {
@@ -21,26 +25,40 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!await admission.WaitAsync(0, cancellationToken)) return null;
+        var key = JobDiscoveryLockKey.Create(owner, provider, sourceIdentity);
+        if (!localKeys.TryAdd(key, 0)) return null;
+        var acquired = false;
         NpgsqlConnection? connection = null;
         try
         {
+            if (!await admission.WaitAsync(0, cancellationToken))
+            {
+                if (Interlocked.Increment(ref waiting) > 32)
+                {
+                    Interlocked.Decrement(ref waiting);
+                    throw new JobDiscoveryCapacityException();
+                }
+                try { await admission.WaitAsync(cancellationToken); }
+                finally { Interlocked.Decrement(ref waiting); }
+            }
+            acquired = true;
             connection = await source.OpenConnectionAsync(cancellationToken);
-            var key = JobDiscoveryLockKey.Create(owner, provider, sourceIdentity);
             await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
             command.Parameters.AddWithValue("key", key);
             if (await command.ExecuteScalarAsync(cancellationToken) is not true)
             {
                 await connection.DisposeAsync();
                 admission.Release();
+                localKeys.TryRemove(key, out _);
                 return null;
             }
-            return new Lease(connection, key, admission);
+            return new Lease(connection, key, admission, localKeys);
         }
         catch
         {
             if (connection is not null) await connection.DisposeAsync();
-            admission.Release();
+            if (acquired) admission.Release();
+            localKeys.TryRemove(key, out _);
             throw;
         }
     }
@@ -50,16 +68,18 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
         private readonly NpgsqlConnection connection;
         private readonly long key;
         private readonly SemaphoreSlim admission;
+        private readonly ConcurrentDictionary<long, byte> localKeys;
         private readonly CancellationTokenSource monitorCancellation = new();
         private readonly CancellationTokenSource connectionLost = new();
         private readonly Task monitor;
         private bool disposed;
 
-        public Lease(NpgsqlConnection connection, long key, SemaphoreSlim admission)
+        public Lease(NpgsqlConnection connection, long key, SemaphoreSlim admission, ConcurrentDictionary<long, byte> localKeys)
         {
             this.connection = connection;
             this.key = key;
             this.admission = admission;
+            this.localKeys = localKeys;
             connection.StateChange += ConnectionStateChanged;
             monitor = MonitorAsync();
         }
@@ -96,6 +116,7 @@ public sealed class PostgresJobDiscoveryLock(NpgsqlDataSource source) : IJobDisc
             finally
             {
                 admission.Release();
+                localKeys.TryRemove(key, out _);
                 monitorCancellation.Dispose();
                 connectionLost.Dispose();
             }

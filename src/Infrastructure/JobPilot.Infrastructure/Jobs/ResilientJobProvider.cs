@@ -23,9 +23,11 @@ public sealed class ResilientJobProvider(
         {
             try
             {
-                return await requestGate.RunAsync(
+                var jobs = await requestGate.RunAsync(
                     token => provider.FetchAsync(board, token),
                     cancellationToken);
+                logger?.LogInformation("Job provider attempt {Attempt} completed with category {Outcome}.", attempt, "success");
+                return jobs;
             }
             catch (JobProviderException exception) when (exception.IsTransient && attempt < MaximumAttempts)
             {

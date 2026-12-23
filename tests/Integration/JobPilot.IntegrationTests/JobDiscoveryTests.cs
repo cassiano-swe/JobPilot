@@ -54,6 +54,24 @@ public sealed class JobDiscoveryTests
     }
 
     [Fact]
+    public async Task LateOlderAttempt_DoesNotOverwriteNewerAppliedResult()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var repository = new JobRepository(scenario.Source);
+        var oldAttempt = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var newAttempt = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var original = new FakeProvider().Jobs[0];
+        var newer = original with { Title = "Newer", ContentHash = new string('C', 64) };
+
+        Assert.True(await repository.ImportAsync(TestJwt.UserId, "example", newAttempt, [newer], default));
+        Assert.False(await repository.ImportAsync(TestJwt.UserId, "example", oldAttempt, [original], default));
+
+        var posting = Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default));
+        Assert.Equal("Newer", posting.Title);
+        Assert.Equal(1, posting.Version);
+    }
+
+    [Fact]
     public async Task ProviderFailure_ProducesTraceableSafeProblem()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync(new FakeProvider { Fail = true });
@@ -104,7 +122,7 @@ public sealed class JobDiscoveryTests
         var first = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
         var second = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
         var job = new FakeProvider().Jobs[0];
-        await Assert.ThrowsAsync<PostgresException>(() => repository.ImportAsync(TestJwt.UserId, "example", second, [job with { Title = new string('x', 201) }], default));
+        await Assert.ThrowsAsync<JobDiscoverySourceException>(() => repository.ImportAsync(TestJwt.UserId, "example", second, [job with { Title = new string('x', 201) }], default));
         await repository.ImportAsync(TestJwt.UserId, "example", first, [job], default);
         Assert.Equal(job.Title, Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default)).Title);
     }
