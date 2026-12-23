@@ -43,7 +43,18 @@ public static class DependencyInjection
         services.AddScoped<ISearchProfileRepository, SearchProfileRepository>();
         services.AddScoped<IJobRepository, JobRepository>();
         services.AddScoped<IJobDiscoveryOwnerRepository, JobDiscoveryOwnerRepository>();
-        services.AddSingleton<IJobDiscoveryLock, PostgresJobDiscoveryLock>();
+        services.AddSingleton<IJobDiscoveryLock>(_ =>
+        {
+            var connectionString = configuration.GetConnectionString("Postgres")
+                ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured.");
+            var builder = new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                ApplicationName = "JobPilot.DiscoveryLocks",
+                MinPoolSize = 0,
+                MaxPoolSize = 2
+            };
+            return new PostgresJobDiscoveryLock(NpgsqlDataSource.Create(builder.ConnectionString));
+        });
         services.AddSingleton<IJobDiscoveryTelemetry, JobDiscoveryTelemetry>();
         services.AddScoped<ILinkedInAlertRepository, LinkedInAlertRepository>();
         services.AddSingleton<ILinkedInAlertParser, LinkedInAlertParser>();
@@ -57,7 +68,8 @@ public static class DependencyInjection
             service.GetRequiredService<GreenhouseJobProvider>(),
             service.GetRequiredService<IExternalRequestGate>(),
             service.GetRequiredService<IJobRetryDelay>(),
-            service.GetRequiredService<TimeProvider>()));
+            service.GetRequiredService<TimeProvider>(),
+            service.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ResilientJobProvider>>()));
         services.AddScoped<JobPaginationValidator>();
         services.AddScoped<RunJobDiscoveryHandler>();
         services.AddScoped<RunJobSourceDiscoveryHandler>();

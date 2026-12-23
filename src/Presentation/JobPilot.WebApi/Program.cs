@@ -69,9 +69,9 @@ if (backgroundJobs.Enabled)
     var manager = app.Services.GetRequiredService<IRecurringJobManager>();
     manager.AddOrUpdate<ScheduledJobDiscoveryJob>(
         BackgroundJobSettings.RecurringJobId,
-        job => job.RunAsync(CancellationToken.None),
+        job => job.RunAsync(null, CancellationToken.None),
         backgroundJobs.Cron,
-        new RecurringJobOptions { TimeZone = backgroundJobs.ResolveTimeZone() });
+        new RecurringJobOptions { TimeZone = backgroundJobs.ResolveTimeZone(), MisfireHandling = MisfireHandlingMode.Relaxed });
 }
 app.UseMiddleware<RequestLoggingMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
@@ -82,7 +82,7 @@ if (app.Environment.IsDevelopment())
     if (backgroundJobs.Enabled)
         app.MapHangfireDashboard("/hangfire", new DashboardOptions
         {
-            Authorization = [new DevelopmentDashboardAuthorizationFilter()]
+            Authorization = [new DevelopmentDashboardAuthorizationFilter(builder.Configuration["BackgroundJobs:DashboardTrustedPeer"])]
         }).AllowAnonymous();
 }
 app.UseRouting();

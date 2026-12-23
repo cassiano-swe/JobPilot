@@ -35,6 +35,17 @@ public sealed class JobDiscoveryInfrastructureTests
     }
 
     [Fact]
+    public async Task ResilientProvider_RetriesTimeoutAfterLongProviderAttempt()
+    {
+        var clock = new AdvancingClock();
+        var raw = new SlowFailureProvider(clock);
+        var provider = new ResilientJobProvider(raw, new ExternalRequestGate(), new ImmediateDelay(), clock);
+
+        Assert.Empty(await provider.FetchAsync("board", default));
+        Assert.Equal(2, raw.Calls);
+    }
+
+    [Fact]
     public async Task ResilientProvider_DoesNotRetryNonTransientOrExcessiveRetryAfter()
     {
         foreach (var exception in new[]
@@ -87,6 +98,29 @@ public sealed class JobDiscoveryInfrastructureTests
         {
             Calls++;
             return Task.FromResult(true);
+        }
+    }
+
+    private sealed class AdvancingClock : TimeProvider
+    {
+        private long ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => ticks;
+        public void Advance(TimeSpan duration) => ticks += duration.Ticks;
+    }
+
+    private sealed class SlowFailureProvider(AdvancingClock clock) : IJobProvider
+    {
+        public int Calls { get; private set; }
+        public IReadOnlyList<string> Boards => ["board"];
+
+        public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken)
+        {
+            Calls++;
+            clock.Advance(TimeSpan.FromSeconds(20));
+            return Calls == 1
+                ? Task.FromException<IReadOnlyList<ProviderJob>>(new JobProviderException(isTransient: true))
+                : Task.FromResult<IReadOnlyList<ProviderJob>>([]);
         }
     }
 

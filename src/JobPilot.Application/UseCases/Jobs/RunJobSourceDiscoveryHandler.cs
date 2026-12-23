@@ -27,6 +27,7 @@ public sealed class RunJobSourceDiscoveryHandler(
             var attempt = await repository.BeginDiscoveryAsync(owner, board, processingToken);
             if (attempt is null) return new(JobSourceDiscoveryStatus.Inactive, 0);
             var jobs = await provider.FetchAsync(board, processingToken);
+            processingToken.ThrowIfCancellationRequested();
             if (!await repository.ImportAsync(owner, board, attempt.Value, jobs, processingToken))
                 return new(JobSourceDiscoveryStatus.Inactive, 0);
             return new(JobSourceDiscoveryStatus.Processed, jobs.Count);
@@ -37,7 +38,7 @@ public sealed class RunJobSourceDiscoveryHandler(
         }
         catch (OperationCanceledException) when (lease.ConnectionLost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            return new(JobSourceDiscoveryStatus.ProviderFailed, 0);
+            return new(JobSourceDiscoveryStatus.LeaseLost, 0);
         }
     }
 }

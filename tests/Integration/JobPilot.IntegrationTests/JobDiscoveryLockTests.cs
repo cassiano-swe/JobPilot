@@ -9,6 +9,25 @@ namespace JobPilot.IntegrationTests;
 public sealed class JobDiscoveryLockTests
 {
     [Fact]
+    public async Task Admission_WhenSaturated_SkipsWithoutOpeningAnotherLeaseAndRecovers()
+    {
+        await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();
+        await database.StartAsync();
+        await using var source = NpgsqlDataSource.Create(database.GetConnectionString());
+        var discoveryLock = new PostgresJobDiscoveryLock(source);
+        var owner = Guid.NewGuid();
+        await using var first = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "first", default);
+        await using var second = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "second", default);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+
+        Assert.Null(await discoveryLock.TryAcquireAsync(owner, "greenhouse", "third", default));
+        await first.DisposeAsync();
+        await using var third = await discoveryLock.TryAcquireAsync(owner, "greenhouse", "third", default);
+        Assert.NotNull(third);
+    }
+
+    [Fact]
     public async Task AdvisoryLock_IsNonBlockingScopedAndReusableWithPoolSizeOne()
     {
         await using var database = new PostgreSqlBuilder().WithImage("postgres:17").Build();

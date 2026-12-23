@@ -1,4 +1,5 @@
 using Hangfire;
+using Hangfire.Server;
 using JobPilot.Application.UseCases.Jobs;
 
 namespace JobPilot.WebApi.BackgroundJobs;
@@ -7,9 +8,17 @@ public sealed class ScheduledJobDiscoveryJob(
     RunScheduledJobDiscoveryHandler handler,
     ILogger<ScheduledJobDiscoveryJob> logger)
 {
+    // Retain the original entrypoint for jobs persisted before this signature changed.
     [AutomaticRetry(Attempts = 0)]
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public Task RunAsync(CancellationToken cancellationToken) => RunAsync(null, cancellationToken);
+
+    [AutomaticRetry(Attempts = 0)]
+    public async Task RunAsync(PerformContext? context, CancellationToken cancellationToken)
     {
+        using var scope = logger.BeginScope(new Dictionary<string, object>
+        {
+            ["BackgroundJobId"] = context?.BackgroundJob.Id ?? "unknown"
+        });
         var started = TimeProvider.System.GetTimestamp();
         var result = await handler.HandleAsync(cancellationToken);
         logger.LogInformation(

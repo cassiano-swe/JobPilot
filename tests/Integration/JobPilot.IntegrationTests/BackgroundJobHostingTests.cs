@@ -26,7 +26,7 @@ public sealed class BackgroundJobHostingTests
         await using (var first = Factory(database.GetConnectionString(), "Development"))
         {
             using var client = first.CreateClient();
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/hangfire")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/hangfire")).StatusCode);
             AssertSchedule(first.Services);
         }
 
@@ -69,8 +69,8 @@ public sealed class BackgroundJobHostingTests
         await using (var first = Factory(database.GetConnectionString(), "Development", provider))
         {
             using var client = first.CreateClient();
-            jobId = first.Services.GetRequiredService<IBackgroundJobClient>().Schedule<RunScheduledJobDiscoveryHandler>(
-                handler => handler.HandleAsync(CancellationToken.None),
+            jobId = first.Services.GetRequiredService<IBackgroundJobClient>().Schedule<business::JobPilot.WebApi.BackgroundJobs.ScheduledJobDiscoveryJob>(
+                job => job.RunAsync(null, CancellationToken.None),
                 TimeSpan.FromSeconds(3));
         }
 

@@ -5,5 +5,6 @@ public enum JobSourceDiscoveryStatus
     Processed,
     Busy,
     Inactive,
-    ProviderFailed
+    ProviderFailed,
+    LeaseLost
 }
