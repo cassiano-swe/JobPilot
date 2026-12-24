@@ -22,6 +22,7 @@ public class ApiTests
     private static WebApplicationFactory<T> Factory<T>(string environment = "Development", ILoggerProvider? provider = null, bool configureJwt = true) where T : class => new WebApplicationFactory<T>().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment(environment);
+        builder.UseSetting("BackgroundJobs:Enabled", "false");
         builder.ConfigureServices(services => services.AddTransient<IStartupFilter, ExceptionTestFilter>());
         if (provider is not null) builder.ConfigureLogging(logging => logging.AddProvider(provider));
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

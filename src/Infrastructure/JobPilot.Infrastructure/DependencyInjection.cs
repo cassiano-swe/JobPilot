@@ -42,13 +42,38 @@ public static class DependencyInjection
         services.AddScoped<IResumeRepository, ResumeRepository>();
         services.AddScoped<ISearchProfileRepository, SearchProfileRepository>();
         services.AddScoped<IJobRepository, JobRepository>();
+        services.AddScoped<IJobDiscoveryOwnerRepository, JobDiscoveryOwnerRepository>();
+        services.AddSingleton<IJobDiscoveryLock>(_ =>
+        {
+            var connectionString = configuration.GetConnectionString("Postgres")
+                ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured.");
+            var builder = new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                ApplicationName = "JobPilot.DiscoveryLocks",
+                MinPoolSize = 0,
+                MaxPoolSize = 2
+            };
+            return new PostgresJobDiscoveryLock(NpgsqlDataSource.Create(builder.ConnectionString));
+        });
+        services.AddSingleton<IJobDiscoveryTelemetry, JobDiscoveryTelemetry>();
         services.AddScoped<ILinkedInAlertRepository, LinkedInAlertRepository>();
         services.AddSingleton<ILinkedInAlertParser, LinkedInAlertParser>();
-        services.AddSingleton<IJobProvider>(service => new GreenhouseJobProvider(
+        services.AddSingleton(service => new GreenhouseJobProvider(
             new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan },
             service.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<IExternalRequestGate, ExternalRequestGate>();
+        services.AddSingleton<IJobRetryDelay, JobRetryDelay>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IJobProvider>(service => new ResilientJobProvider(
+            service.GetRequiredService<GreenhouseJobProvider>(),
+            service.GetRequiredService<IExternalRequestGate>(),
+            service.GetRequiredService<IJobRetryDelay>(),
+            service.GetRequiredService<TimeProvider>(),
+            service.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ResilientJobProvider>>()));
         services.AddScoped<JobPaginationValidator>();
         services.AddScoped<RunJobDiscoveryHandler>();
+        services.AddScoped<RunJobSourceDiscoveryHandler>();
+        services.AddScoped<RunScheduledJobDiscoveryHandler>();
         services.AddScoped<ListJobsHandler>();
         services.AddScoped<ImportLinkedInAlertHandler>();
         services.AddSingleton<IPdfTextExtractor, PdfTextExtractor>();

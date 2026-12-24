@@ -54,6 +54,24 @@ public sealed class JobDiscoveryTests
     }
 
     [Fact]
+    public async Task LateOlderAttempt_DoesNotOverwriteNewerAppliedResult()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var repository = new JobRepository(scenario.Source);
+        var oldAttempt = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var newAttempt = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        var original = new FakeProvider().Jobs[0];
+        var newer = original with { Title = "Newer", ContentHash = new string('C', 64) };
+
+        Assert.True(await repository.ImportAsync(TestJwt.UserId, "example", newAttempt, [newer], default));
+        Assert.False(await repository.ImportAsync(TestJwt.UserId, "example", oldAttempt, [original], default));
+
+        var posting = Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default));
+        Assert.Equal("Newer", posting.Title);
+        Assert.Equal(1, posting.Version);
+    }
+
+    [Fact]
     public async Task ProviderFailure_ProducesTraceableSafeProblem()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync(new FakeProvider { Fail = true });
@@ -66,7 +84,35 @@ public sealed class JobDiscoveryTests
     }
 
     [Fact]
-    public async Task ConcurrentRuns_OlderResponseCompletingLast_DoesNotOverwriteNewerRun()
+    public async Task ProviderFailure_DoesNotPreventRemainingSourceFromCommitting()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync(new PartiallyFailingProvider());
+
+        var response = await scenario.Owner.PostAsync("/api/job-discovery/run", null);
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        var job = Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray());
+        Assert.Equal("successful", job.GetProperty("board").GetString());
+    }
+
+    [Fact]
+    public async Task PersistenceFailure_ReturnsSafeInternalError_AndCommitsLaterSource()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync(new InvalidDataProvider());
+        var response = await scenario.Owner.PostAsync("/api/job-discovery/run", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("JOB_PROVIDER_ERROR", body);
+        Assert.DoesNotContain("value too long", body, StringComparison.OrdinalIgnoreCase);
+        var jobs = await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs");
+        Assert.Equal("successful", Assert.Single(jobs.EnumerateArray()).GetProperty("board").GetString());
+        await using var command = scenario.Source.CreateCommand("SELECT last_import_attempt FROM job_sources WHERE user_id = @owner AND board = 'failed'");
+        command.Parameters.AddWithValue("owner", TestJwt.UserId);
+        Assert.Equal(0L, (long)(await command.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
+    public async Task ConcurrentRuns_SecondRunSkipsBusySourceWithoutOverwritingFirst()
     {
         var provider = new OrderedProvider();
         await using var scenario = await ResumeApiScenario.CreateAsync(provider);
@@ -75,11 +121,12 @@ public sealed class JobDiscoveryTests
         await provider.FirstStarted.Task.WaitAsync(timeout.Token);
         var second = await scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(0, (await second.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).GetProperty("received").GetInt32());
         provider.ReleaseFirst.SetResult();
         Assert.Equal(HttpStatusCode.OK, (await first).StatusCode);
         var list = await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs", timeout.Token);
         Assert.Single(list.EnumerateArray());
-        Assert.Equal("New", list[0].GetProperty("title").GetString());
+        Assert.Equal("Old", list[0].GetProperty("title").GetString());
         Assert.Equal("1", list[0].GetProperty("version").GetString());
     }
 
@@ -91,7 +138,7 @@ public sealed class JobDiscoveryTests
         var first = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
         var second = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
         var job = new FakeProvider().Jobs[0];
-        await Assert.ThrowsAsync<PostgresException>(() => repository.ImportAsync(TestJwt.UserId, "example", second, [job with { Title = new string('x', 201) }], default));
+        await Assert.ThrowsAsync<JobDiscoverySourceException>(() => repository.ImportAsync(TestJwt.UserId, "example", second, [job with { Title = new string('x', 201) }], default));
         await repository.ImportAsync(TestJwt.UserId, "example", first, [job], default);
         Assert.Equal(job.Title, Assert.Single(await repository.ListAsync(TestJwt.UserId, 50, 0, default)).Title);
     }
@@ -129,6 +176,28 @@ public sealed class JobDiscoveryTests
         provider.ReleaseFirst.SetResult();
         Assert.Equal(HttpStatusCode.OK, (await run).StatusCode);
         Assert.Empty((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs", timeout.Token)).EnumerateArray());
+        await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_postings");
+        Assert.Equal(0L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
+    }
+
+    [Fact]
+    public async Task Run_OwnerDeactivatedDuringFetch_DoesNotPersistResponse()
+    {
+        var provider = new OrderedProvider();
+        await using var scenario = await ResumeApiScenario.CreateAsync(provider);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = scenario.Owner.PostAsync("/api/job-discovery/run", null, timeout.Token);
+        await provider.FirstStarted.Task.WaitAsync(timeout.Token);
+        await using (var deactivate = scenario.Source.CreateCommand("UPDATE users SET active = FALSE WHERE id = @owner"))
+        {
+            deactivate.Parameters.AddWithValue("owner", TestJwt.UserId);
+            await deactivate.ExecuteNonQueryAsync(timeout.Token);
+        }
+        provider.ReleaseFirst.SetResult();
+
+        var response = await run;
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(0, (await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).GetProperty("received").GetInt32());
         await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_postings");
         Assert.Equal(0L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
     }
@@ -243,5 +312,28 @@ public sealed class JobDiscoveryTests
             if (board == "deleted") throw new JobProviderException();
             return Task.FromResult<IReadOnlyList<ProviderJob>>([new("1", "Active", null, "", null, null, null, "https://example.test/1", new string('A', 64))]);
         }
+    }
+
+    private sealed class PartiallyFailingProvider : IJobProvider
+    {
+        public IReadOnlyList<string> Boards => ["failed", "successful"];
+
+        public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken) =>
+            board == "failed"
+                ? Task.FromException<IReadOnlyList<ProviderJob>>(new JobProviderException())
+                : Task.FromResult<IReadOnlyList<ProviderJob>>([
+                    new("1", "Successful", null, "", null, null, null,
+                        "https://example.test/1", new string('A', 64))
+                ]);
+    }
+
+    private sealed class InvalidDataProvider : IJobProvider
+    {
+        public IReadOnlyList<string> Boards => ["failed", "successful"];
+        public Task<IReadOnlyList<ProviderJob>> FetchAsync(string board, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ProviderJob>>([
+                new("1", board == "failed" ? new string('x', 201) : "Valid", null, "", null, null, null,
+                    "https://example.test/1", new string('A', 64))
+            ]);
     }
 }
