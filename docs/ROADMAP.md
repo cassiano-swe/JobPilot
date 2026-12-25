@@ -1,4 +1,4 @@
 # Roadmap
 CP00–08 discovery/matching V0.1 with minimal UI; CP09–12 preparation, tracking, UI and validation. Provisional 47–73 hours excluding legal and provider approvals. Business Angular components remain CP11. Estimate predates technical checkpoints and must be revised.
 
-Completed: TECH-001 → TECH-002 → CP01-R01 → CP02. Next: CP03, then remaining feature checkpoints in dependency order. TEMPLATE-001 is explicitly deferred by the owner, non-blocking, and requires separate reactivation and authorization; no target date.
+Completed: CP00–CP06, TECH-001, TECH-002 and CP01-R01 (CP06 PR #18 merged). Next: CP07 deterministic filtering and explicit refresh, then CP08 and remaining feature checkpoints in dependency order. TECH-004 (further match model evolution), TECH-005 (automated refresh) and TECH-006 (cross-source deduplication) are deferred/non-blocking. TEMPLATE-001 is explicitly deferred by the owner, non-blocking, and requires separate reactivation and authorization; no target date.

@@ -1,5 +1,5 @@
 # JobPilot backlog
-CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03, CP04 and CP05 are merged. CP06 implementation is ready for review. TEMPLATE-001 is deferred by the owner and non-blocking. Execute in dependency order, with owner-reviewed PRs.
+CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03, CP04 and CP05 are merged. CP06 is merged (PR #18); CP07 is next, with owner-approved design pending documentation merge and implementation. TEMPLATE-001 is deferred by the owner and non-blocking. Execute in dependency order, with owner-reviewed PRs.
 | ID | Scope | Dependencies |
 |---|---|---|
 | CP00 | Template bootstrap — merged | None |
@@ -11,8 +11,8 @@ CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03, CP04 and CP05 are merged. 
 | CP03 | Search profiles — merged (PR #13) | CP01-R01, CP02 |
 | CP04 | Greenhouse discovery — merged (PR #14) | CP03 |
 | CP05 | LinkedIn alert import — merged (PR #15) | CP04 |
-| CP06 | Background jobs — implementation ready for review | CP04 |
-| CP07 | Filtering and deduplication | CP03, CP04 |
+| CP06 | Background jobs — merged (PR #18) | CP04 |
+| CP07 | Deterministic filtering, explicit refresh and minimum JobMatch | CP03, CP04 |
 | CP08 | AI matching | CP02, CP07 |
 | CP09 | Application preparation | CP08 |
 | CP10 | Application tracking | CP09 |
@@ -21,6 +21,9 @@ CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03, CP04 and CP05 are merged. 
 | SEC-001 | Isolate public PDF parsing | CP02; before public upload |
 | SEC-002 | Hangfire dashboard production security review | CP06; review before production |
 | TECH-003 | Job discovery execution feedback — non-blocking | CP06 |
+| TECH-004 | Further JobMatch model evolution — deferred, non-blocking | CP07 |
+| TECH-005 | Automated JobMatch refresh — deferred, non-blocking | CP07, CP06 |
+| TECH-006 | Conservative cross-source deduplication — deferred, non-blocking | CP07 |
 | TEMPLATE-001 | SuperApp evolution — deferred, non-blocking | CP01-R01; explicit owner reactivation |
 | LEGAL-001 | Decide licensing | Owner approval |
 
@@ -50,3 +53,12 @@ Priority: High. Status: Pending. Depends on CP06. Review before production; prod
 
 ## TECH-003 — Job discovery execution feedback
 Priority: Low. Status: Pending. Depends on CP06. Improve the manual discovery response to distinguish processed, failed and lock-skipped sources. Preserve the existing CP04 HTTP contract until a separately reviewed change. Does not block later checkpoints or production deployment. See [specification](specifications/TECH-003-job-discovery-execution-feedback.md).
+
+## TECH-004 — Further JobMatch model evolution
+Status: Deferred by owner, 2026-12-25; priority and target date TBD. Depends on CP07. CP07 implements the minimum persisted, owner-scoped, versioned match, filter evidence and dismissal. Review further persistence/model enhancements only with separately approved requirements, migration and API compatibility design; no speculative fields. This item does not postpone CP08's required AI score, structured evidence, fingerprint/cache, exact ResumeVersion reference or CP09–CP10 historical requirements. Non-blocking for subsequent checkpoints.
+
+## TECH-005 — Automated JobMatch refresh
+Status: Deferred by owner, 2026-12-25; priority and target date TBD. Depends on CP07 and CP06. Evaluate Hangfire-based processing after successful discovery/import and reprocessing on profile/criteria changes or age expiry. Require separately reviewed trigger, bounded scheduling, recovery, concurrency/manual overlap, idempotency, owner isolation, safe logs and tests. No extra provider requests. CP07 stays explicit on-demand; no new background jobs or automatic hooks. Non-blocking.
+
+## TECH-006 — Conservative cross-source deduplication
+Status: Deferred by owner, 2026-12-25; priority and target date TBD. Depends on CP07. Preserve CP04/CP05 source/external identity idempotency. Separately design conservative owner-scoped grouping only from strong evidence (shared verified recruitment identity or equivalent canonical URL), retain original postings/sources, avoid false merges, address dismissal/group membership and stable downstream references. No grouping, fuzzy/AI merge or data deletion in CP07. Test true duplicates, false merges, missing evidence, ownership, history and replay. Non-blocking.
