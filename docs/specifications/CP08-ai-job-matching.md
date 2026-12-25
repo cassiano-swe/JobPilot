@@ -13,3 +13,6 @@ Add applicable unit/integration tests; follow ACCEPTANCE_CRITERIA.md; record evi
 Apply the project soft-delete rules in AGENTS.md and architecture.md: active-only access, database-enforced active uniqueness, explicit relationship semantics, and migration, ownership and concurrency tests.
 
 Apply the TECH-002 identity/version contract to mutable business entities: atomic owner-scoped versioned writes, decimal-string HTTP versions, safe conflict classification and concurrency tests.
+
+## CP07 boundary
+CP07 materializes the minimum JobMatch and deterministic restrictions via explicit manual refresh. Analyze only active owned Eligible/Reviewable non-dismissed and non-stale matches; require refresh for stale results. CP08 introduces score, structured evidence, fingerprint/cache and exact current immutable ResumeVersion identity at processing time (no default resume substitution). Preserve deterministic exclusion rules; AI must not override explicit hard restrictions or invent metadata/qualifications. MinimumScore applies here, not CP07. TECH-004 broader model evolution, TECH-005 automatic refresh and TECH-006 cross-source deduplication are deferred and do not block CP08 or replace its required evidence.
