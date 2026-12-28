@@ -125,6 +125,10 @@ public sealed class DeterministicJobFilterTests
     [Theory]
     [InlineData("EUR", "SALARY_CURRENCY_MISMATCH")]
     [InlineData("BRL", "SALARY_CURRENCY_MISMATCH")]
+    [InlineData("XCG", "SALARY_CURRENCY_MISMATCH")]
+    [InlineData("ANG", "SALARY_UNKNOWN")]
+    [InlineData("BGN", "SALARY_UNKNOWN")]
+    [InlineData("XXX", "SALARY_UNKNOWN")]
     [InlineData("ZZZ", "SALARY_UNKNOWN")]
     [InlineData("$", "SALARY_UNKNOWN")]
     public void Evaluate_OnlyRecognizedCurrenciesCanExclude(string currency, string code)
