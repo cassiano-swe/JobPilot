@@ -66,7 +66,7 @@ public sealed class DeterministicJobFilterTests
     [InlineData("Paris", "US", "LOCATION_UNKNOWN")]
     public void Evaluate_ExplicitGeography_UsesConservativeMapping(string location, string eligibility, string code)
     {
-        var result = filter.Evaluate(Profile with { Location = location }, Posting with { HiringEligibility = [eligibility] }, Now);
+        var result = filter.Evaluate(Profile with { Location = location }, Posting with { HiringEligibility = [eligibility], IsHiringEligibilityExclusive = true }, Now);
         Assert.Contains(result.Restrictions, r => r.Code == code);
     }
 
@@ -96,4 +96,104 @@ public sealed class DeterministicJobFilterTests
         var result = filter.Evaluate(Profile with { RequiredSkills = [skill] }, Posting with { ReliableDescription = description }, Now);
         Assert.Contains(result.Restrictions, r => r.Code == "SKILLS_MATCH");
     }
+    [Theory]
+    [InlineData(true, "LOCATION_MISMATCH")]
+    [InlineData(false, "LOCATION_UNKNOWN")]
+    public void Evaluate_LocationMismatchRequiresExclusiveEvidence(bool exclusive, string code)
+    {
+        var result = filter.Evaluate(Profile with { Location = "Brazil" }, Posting with { HiringEligibility = ["US"], IsHiringEligibilityExclusive = exclusive }, Now);
+        Assert.Contains(result.Restrictions, r => r.Code == code);
+    }
+
+    [Fact]
+    public void Evaluate_OfficeLocationWithoutHiringEvidence_IsUnknown()
+    {
+        var result = filter.Evaluate(Profile with { Location = "Brazil" }, Posting with { HiringEligibility = null }, Now);
+        Assert.Contains(result.Restrictions, r => r.Code == "LOCATION_UNKNOWN");
+    }
+
+    [Theory]
+    [InlineData("???", "Worldwide", "LOCATION_UNKNOWN")]
+    [InlineData("Brazil", "Worldwide", "LOCATION_MATCH")]
+    [InlineData("Paris", "Paris", "LOCATION_MATCH")]
+    public void Evaluate_WorldwideRequiresKnownLocationOrExactLabel(string location, string evidence, string code)
+    {
+        var result = filter.Evaluate(Profile with { Location = location }, Posting with { HiringEligibility = [evidence] }, Now);
+        Assert.Contains(result.Restrictions, r => r.Code == code);
+    }
+
+    [Theory]
+    [InlineData("EUR", "SALARY_CURRENCY_MISMATCH")]
+    [InlineData("BRL", "SALARY_CURRENCY_MISMATCH")]
+    [InlineData("ZZZ", "SALARY_UNKNOWN")]
+    [InlineData("$", "SALARY_UNKNOWN")]
+    public void Evaluate_OnlyRecognizedCurrenciesCanExclude(string currency, string code)
+    {
+        var result = filter.Evaluate(Profile, Posting with { SalaryCurrency = currency }, Now);
+        Assert.Contains(result.Restrictions, r => r.Code == code);
+    }
+
+    [Theory]
+    [InlineData(true, true, "REMOTE_MATCH")]
+    [InlineData(true, false, "REMOTE_REQUIRED")]
+    [InlineData(true, null, "REMOTE_UNKNOWN")]
+    [InlineData(false, false, "NOT_APPLICABLE")]
+    public void Evaluate_RemoteOnly_UsesExplicitEvidence(bool required, bool? remote, string code)
+    {
+        var result = filter.Evaluate(Profile with { RemoteOnly = required }, Posting with { Remote = remote }, Now);
+        Assert.Contains(result.Restrictions, r => r.Criterion == "RemoteOnly" && r.Code == code);
+    }
+
+    [Theory]
+    [InlineData(5000.0, null, null, "SALARY_MATCH")]
+    [InlineData(null, 1000.0, null, "SALARY_UNKNOWN")]
+    [InlineData(null, null, 6000.0, "SALARY_UNKNOWN")]
+    [InlineData(null, 7000.0, 6000.0, "SALARY_UNKNOWN")]
+    public void Evaluate_SalaryBoundaryAndInvalidRanges(double? salary, double? min, double? max, string code)
+    {
+        var result = filter.Evaluate(Profile, Posting with { Salary = (decimal?)salary, SalaryMin = (decimal?)min, SalaryMax = (decimal?)max }, Now);
+        Assert.Contains(result.Restrictions, r => r.Code == code);
+    }
+
+    [Fact]
+    public void Evaluate_OptionalCriteriaAndUnknownAge_AreReviewable()
+    {
+        var result = filter.Evaluate(Profile with { RequiredSkills = [], MinimumSalary = null }, Posting with { PublishedAt = null }, Now);
+        Assert.Equal("Reviewable", result.Status);
+        Assert.Contains(result.Restrictions, r => r.Code == "AGE_UNKNOWN");
+        Assert.Contains(result.Restrictions, r => r.Criterion == "RequiredSkills" && r.Code == "NOT_APPLICABLE");
+        Assert.Contains(result.Restrictions, r => r.Criterion == "MinimumSalary" && r.Code == "NOT_APPLICABLE");
+    }
+
+    [Fact]
+    public void Evaluate_MultipleCriteriaAndUnicode_MatchNormalizedTokens()
+    {
+        var profile = Profile with { TargetTitles = ["Other", "SÉNIOR .net developer"], RequiredSkills = ["C#", "SQL"] };
+        var posting = Posting with { Title = "Se\u0301nior   .NET Developer - Remote", ReliableDescription = "C# and SQL" };
+        Assert.Equal("Eligible", filter.Evaluate(profile, posting, Now).Status);
+    }
+
+    [Fact]
+    public void Evaluate_RepresentativeLongDescriptionAndPreparedCriteria_RemainsCorrect()
+    {
+        var profile = Profile with { RequiredSkills = Enumerable.Range(0, 50).Select(i => $"skill{i}").ToArray() };
+        var description = string.Concat(Enumerable.Repeat("unrelated ", 19000)) + string.Join(" ", profile.RequiredSkills);
+        var prepared = filter.Prepare(profile);
+        Assert.Equal("Eligible", filter.Evaluate(prepared, Posting with { ReliableDescription = description }, Now).Status);
+    }
+
+    [Fact]
+    public void Evaluate_CancelledOperation_Throws()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.Throws<OperationCanceledException>(() => filter.Evaluate(Profile, Posting, Now, cancellation.Token));
+    }
+    [Fact]
+    public void Evaluate_UnrecognizedProfileCurrency_IsUnknown()
+    {
+        var result = filter.Evaluate(Profile with { SalaryCurrency = "ZZZ" }, Posting, Now);
+        Assert.Contains(result.Restrictions, r => r.Code == "SALARY_UNKNOWN");
+    }
+
 }
