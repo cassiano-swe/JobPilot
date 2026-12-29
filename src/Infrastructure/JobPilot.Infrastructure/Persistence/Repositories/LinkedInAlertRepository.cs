@@ -4,6 +4,8 @@ using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
 using Npgsql;
 using NpgsqlTypes;
 using JobPilot.Application.Exceptions;
+using JobPilot.Application.UseCases.Jobs;
+using JobPilot.Infrastructure.Jobs;
 
 namespace JobPilot.Infrastructure.Persistence.Repositories;
 
@@ -79,8 +81,9 @@ public sealed class LinkedInAlertRepository(NpgsqlDataSource source) : ILinkedIn
         return new(alert.Jobs.Count, false);
     }
 
-    private static async Task UpsertJobAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid sourceId, JobPilot.Application.UseCases.Jobs.ProviderJob job, CancellationToken cancellationToken)
+    private static async Task UpsertJobAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid sourceId, ProviderJob job, CancellationToken cancellationToken)
     {
+        job = await PreserveKnownTitleAsync(connection, transaction, owner, sourceId, job, cancellationToken);
         var merged = await JobMetadataMerger.MergeAsync(connection, transaction, owner, sourceId, job, cancellationToken);
         const string sql = """
             INSERT INTO job_postings
@@ -116,6 +119,25 @@ public sealed class LinkedInAlertRepository(NpgsqlDataSource source) : ILinkedIn
         JobMetadataMerger.AddParameters(command, merged);
         command.Parameters.AddWithValue("metadata", NpgsqlDbType.Jsonb, Serialize(job.Metadata ?? new Dictionary<string, string>()));
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<ProviderJob> PreserveKnownTitleAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid owner, Guid sourceId, ProviderJob job, CancellationToken cancellationToken)
+    {
+        if (job.Metadata?.ContainsKey(LinkedInTitleEvidence.Key) == true) return job;
+        const string sql = """
+            SELECT title FROM job_postings WHERE user_id = @owner AND source_id = @source AND external_id = @external
+              AND deleted_at IS NULL AND metadata->>'linkedin.titleEvidence' = @trusted FOR UPDATE
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("owner", owner); command.Parameters.AddWithValue("source", sourceId);
+        command.Parameters.AddWithValue("external", job.ExternalId); command.Parameters.AddWithValue("trusted", LinkedInTitleEvidence.Trusted);
+        if (await command.ExecuteScalarAsync(cancellationToken) is not string title) return job;
+        var metadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (job.Metadata is not null) foreach (var entry in job.Metadata) metadata.Add(entry.Key, entry.Value);
+        metadata[LinkedInTitleEvidence.Key] = LinkedInTitleEvidence.Trusted;
+        await ValidateMetadataAsync(connection, transaction, metadata, cancellationToken);
+        return job with { Title = title, Metadata = metadata };
     }
 
     private static void AddSource(NpgsqlCommand command, Guid owner)

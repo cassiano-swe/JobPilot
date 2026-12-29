@@ -317,7 +317,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var text = CleanText(anchor.Groups["text"].Value);
-                var reliable = PlainJobAnchorPattern.IsMatch(anchor.Value) && !text.Contains(':') &&
+                var reliable = string.Equals(body.Trim(), anchor.Value, StringComparison.Ordinal) && PlainJobAnchorPattern.IsMatch(anchor.Value) && !text.Contains(':') &&
                     !text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(text);
                 AddJob(jobs, WebUtility.HtmlDecode(anchor.Groups["url"].Value), reliable ? text : null, true, alertMetadata);
             }
@@ -335,20 +335,29 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         if (!TryCanonicalize(candidateUrl, out var externalId, out var canonicalUrl)) return;
         if (jobs.TryGetValue(externalId, out var existing))
         {
-            if (isAnchor && existing.Metadata?.ContainsKey("linkedin.titleEvidence") == true &&
-                (anchorTitle is null || !string.Equals(existing.Title, anchorTitle, StringComparison.Ordinal)))
+            var observedUrl = Bound(WebUtility.HtmlDecode(candidateUrl), 2048);
+            if (existing.Metadata?.TryGetValue("linkedin.originalUrl", out var previousUrl) == true &&
+                string.CompareOrdinal(observedUrl, previousUrl) < 0)
             {
                 var existingMetadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
                 foreach (var entry in existing.Metadata) existingMetadata.Add(entry.Key, entry.Value);
-                existingMetadata.Remove("linkedin.titleEvidence");
-                var fallback = $"LinkedIn job {externalId}";
-                jobs[externalId] = existing with
+                existingMetadata["linkedin.originalUrl"] = observedUrl;
+                existing = existing with
                 {
-                    Title = fallback,
                     Metadata = existingMetadata,
-                    ContentHash = HashJob(externalId, fallback, existing.Description, existing.Url, existingMetadata)
+                    ContentHash = HashJob(existing.ExternalId, existing.Title, existing.Description, existing.Url, existingMetadata)
                 };
+                jobs[externalId] = existing;
             }
+            string? state = null;
+            existing.Metadata?.TryGetValue(LinkedInTitleEvidence.Key, out state);
+            if (isAnchor && state is null)
+            {
+                jobs[externalId] = WithTitleEvidence(existing, anchorTitle, anchorTitle is null ? LinkedInTitleEvidence.Untrusted : LinkedInTitleEvidence.Trusted);
+            }
+            else if (isAnchor && state == LinkedInTitleEvidence.Trusted &&
+                     (anchorTitle is null || !string.Equals(existing.Title, anchorTitle, StringComparison.Ordinal)))
+                jobs[externalId] = WithTitleEvidence(existing, null, LinkedInTitleEvidence.Untrusted);
             return;
         }
         if (jobs.Count >= LinkedInAlertLimits.MaximumJobs)
@@ -358,12 +367,26 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         var metadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in alertMetadata) metadata[item.Key] = item.Value;
         metadata["linkedin.originalUrl"] = Bound(WebUtility.HtmlDecode(candidateUrl), 2048);
-        if (anchorTitle is not null) metadata["linkedin.titleEvidence"] = "anchor-text-v1";
+        if (isAnchor) metadata[LinkedInTitleEvidence.Key] = anchorTitle is null ? LinkedInTitleEvidence.Untrusted : LinkedInTitleEvidence.Trusted;
         var description = metadata.TryGetValue("header.subject", out var subject) && !string.IsNullOrWhiteSpace(subject)
             ? Bound(subject, 200000)
             : "Imported from a user-provided LinkedIn alert.";
         var contentHash = HashJob(externalId, title, description, canonicalUrl, metadata);
         jobs[externalId] = new(externalId, title, null, description, null, null, null, canonicalUrl, contentHash, metadata);
+    }
+
+    private static ProviderJob WithTitleEvidence(ProviderJob existing, string? title, string state)
+    {
+        var metadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in existing.Metadata!) metadata.Add(entry.Key, entry.Value);
+        metadata[LinkedInTitleEvidence.Key] = state;
+        var effectiveTitle = title ?? $"LinkedIn job {existing.ExternalId}";
+        return existing with
+        {
+            Title = effectiveTitle,
+            Metadata = metadata,
+            ContentHash = HashJob(existing.ExternalId, effectiveTitle, existing.Description, existing.Url, metadata)
+        };
     }
 
     private static bool TryCanonicalize(string value, out string externalId, out string canonicalUrl)

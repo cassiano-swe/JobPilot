@@ -54,7 +54,7 @@ public sealed class JobMatchRepository(NpgsqlDataSource source, DeterministicJob
             var jobs = new List<MatchRefreshPosting>();
             const string sql = """
                 SELECT p.id, p.version, CASE WHEN s.provider = 'linkedin-alert' AND
-                           p.metadata->>'linkedin.titleEvidence' IS DISTINCT FROM 'anchor-text-v1' THEN NULL ELSE p.title END,
+                           p.metadata->>'linkedin.titleEvidence' IS DISTINCT FROM 'anchor-text-v2' THEN NULL ELSE p.title END,
                        p.description, p.remote, p.published_at, p.salary,
                        p.salary_min, p.salary_max, p.salary_currency, p.salary_period, p.hiring_eligibility,
                        p.hiring_eligibility_exclusive, s.provider, s.id

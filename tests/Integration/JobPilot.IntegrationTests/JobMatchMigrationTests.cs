@@ -46,7 +46,7 @@ public sealed class JobMatchMigrationTests
             """);
         if (upgrade)
         {
-            foreach (var file in new[] { "014_job_filtering.sql", "015_job_hiring_eligibility_exclusivity.sql", "016_job_posting_owner_keyset_index.sql", "017_job_posting_source_keyset_index.sql", "018_invalidate_legacy_linkedin_title_matches.sql" })
+            foreach (var file in new[] { "014_job_filtering.sql", "015_job_hiring_eligibility_exclusivity.sql", "016_job_posting_owner_keyset_index.sql", "017_job_posting_source_keyset_index.sql", "018_invalidate_legacy_linkedin_title_matches.sql", "019_invalidate_unverified_linkedin_title_matches.sql" })
                 await Execute(source, await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "migrations", file)));
         }
 
