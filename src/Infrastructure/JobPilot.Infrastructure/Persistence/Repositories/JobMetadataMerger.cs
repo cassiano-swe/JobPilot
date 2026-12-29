@@ -48,12 +48,14 @@ internal static class JobMetadataMerger
         if (normalized?.LocationObserved == true) location = normalized.Location;
         if (normalized?.RemoteObserved == true || job.Remote is not null) remote = job.Remote;
         if (normalized?.PublishedAtObserved == true || job.PublishedAt is not null) published = job.PublishedAt;
-        if (normalized?.SalaryObserved == true || job.Salary is not null)
+        // Components may only be compared when supplied together by the same observation.
+        if (normalized?.SalaryObserved == true || normalized?.SalaryCurrencyObserved == true ||
+            normalized?.SalaryPeriodObserved == true || job.Salary is not null)
         {
             salary = job.Salary; min = normalized?.SalaryMin; max = normalized?.SalaryMax;
+            currency = normalized?.SalaryCurrencyObserved == true ? normalized.SalaryCurrency : null;
+            period = normalized?.SalaryPeriodObserved == true ? normalized.SalaryPeriod : null;
         }
-        if (normalized?.SalaryCurrencyObserved == true) currency = normalized.SalaryCurrency;
-        if (normalized?.SalaryPeriodObserved == true) period = normalized.SalaryPeriod;
         if (normalized?.EligibilityObserved == true)
         {
             eligibility = normalized.HiringEligibility?.OrderBy(x => x, StringComparer.Ordinal).ToArray();

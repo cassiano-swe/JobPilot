@@ -46,7 +46,7 @@ public sealed class JobMatchMigrationTests
             """);
         if (upgrade)
         {
-            foreach (var file in new[] { "014_job_filtering.sql", "015_job_hiring_eligibility_exclusivity.sql", "016_job_posting_owner_keyset_index.sql" })
+            foreach (var file in new[] { "014_job_filtering.sql", "015_job_hiring_eligibility_exclusivity.sql", "016_job_posting_owner_keyset_index.sql", "017_job_posting_source_keyset_index.sql" })
                 await Execute(source, await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "migrations", file)));
         }
 
@@ -60,6 +60,10 @@ public sealed class JobMatchMigrationTests
         await using (var retained = source.CreateCommand("SELECT count(*) FROM linkedin_alert_imports"))
             Assert.Equal(1L, await retained.ExecuteScalarAsync());
         await using (var index = source.CreateCommand("SELECT to_regclass('public.ix_job_postings_active_owner_id') IS NOT NULL"))
+            Assert.Equal(true, await index.ExecuteScalarAsync());
+        await using (var index = source.CreateCommand("SELECT to_regclass('public.ix_job_postings_active_owner_source_id') IS NOT NULL"))
+            Assert.Equal(true, await index.ExecuteScalarAsync());
+        await using (var index = source.CreateCommand("SELECT to_regclass('public.ix_job_sources_active_owner_id') IS NOT NULL"))
             Assert.Equal(true, await index.ExecuteScalarAsync());
 
         var insert = $"INSERT INTO job_matches (id, user_id, search_profile_id, job_posting_id, filtering_status, restrictions, evaluated_search_profile_version, evaluated_job_posting_version, evaluated_at) VALUES ('{Match}', '{Owner}', '{Profile}', '{Posting}', 'Eligible', '[]', 1, 1, now())";

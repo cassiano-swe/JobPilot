@@ -1,4 +1,5 @@
 using JobPilot.Infrastructure.Jobs;
+using JobPilot.Application.UseCases.JobMatches;
 using Xunit;
 
 namespace JobPilot.Infrastructure.UnitTests;
@@ -14,6 +15,21 @@ public sealed class JobDescriptionProjectorTests
         Assert.NotNull(text);
         Assert.Contains("C#", text);
         Assert.Contains("SQL", text);
+    }
+
+    [Theory]
+    [InlineData("<p>Postgre<strong>SQL</strong></p>", "SQL", "SKILLS_UNCONFIRMED")]
+    [InlineData("<p>Java<b>Script</b></p>", "Java", "SKILLS_UNCONFIRMED")]
+    [InlineData("<p>Java <b>SQL</b></p>", "SQL", "SKILLS_MATCH")]
+    [InlineData("<div>Java</div><div>SQL</div>", "SQL", "SKILLS_MATCH")]
+    public void Project_InlineAndBlockBoundaries_PreserveVisibleTokens(string html, string skill, string expected)
+    {
+        var description = projector.Project("greenhouse", html, default);
+        var now = DateTimeOffset.UtcNow;
+        var result = new DeterministicJobFilter().Evaluate(
+            new FilterProfile(["Developer"], [skill], null, false, null, null, null, 30),
+            new FilterPosting("Developer", description, null, now, null, null, null, null, null, null), now);
+        Assert.Contains(result.Restrictions, r => r.Code == expected);
     }
 
     [Theory]

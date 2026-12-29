@@ -30,35 +30,42 @@ public sealed class JobMatchRepository(NpgsqlDataSource source, DeterministicJob
         await LockOwnerAsync(connection, transaction, owner, cancellationToken);
         var (profile, profileVersion) = await GetProfileAsync(connection, transaction, owner, profileId, cancellationToken);
         const string capacitySql = """
-            SELECT 1 FROM job_postings p
-            WHERE p.user_id = @owner AND p.deleted_at IS NULL
-            ORDER BY p.id OFFSET @maximum LIMIT 1
+            SELECT 1 FROM job_sources s
+            CROSS JOIN LATERAL (
+                SELECT p.id FROM job_postings p
+                WHERE p.user_id = s.user_id AND p.source_id = s.id AND p.deleted_at IS NULL
+                ORDER BY p.id LIMIT @scan_limit
+            ) p
+            WHERE s.user_id = @owner AND s.deleted_at IS NULL
+            ORDER BY s.id, p.id OFFSET @maximum LIMIT 1
             """;
         await using (var capacity = new NpgsqlCommand(capacitySql, connection, transaction))
         {
             capacity.Parameters.AddWithValue("owner", owner); capacity.Parameters.AddWithValue("maximum", MaximumPostings);
+            capacity.Parameters.AddWithValue("scan_limit", MaximumPostings + 1);
             if (await capacity.ExecuteScalarAsync(cancellationToken) is not null) throw new JobMatchCapacityException();
         }
         var prepared = filter.Prepare(profile, cancellationToken);
         var evaluated = 0; var created = 0; var updated = 0; var unchanged = 0;
         var eligible = 0; var reviewable = 0; var excluded = 0;
-        Guid? after = null;
+        Guid? after = null; Guid? afterSource = null;
         while (true)
         {
             var jobs = new List<MatchRefreshPosting>();
             const string sql = """
                 SELECT p.id, p.version, p.title, p.description, p.remote, p.published_at, p.salary,
                        p.salary_min, p.salary_max, p.salary_currency, p.salary_period, p.hiring_eligibility,
-                       p.hiring_eligibility_exclusive, s.provider
+                       p.hiring_eligibility_exclusive, s.provider, s.id
                 FROM job_postings p JOIN job_sources s ON s.id = p.source_id AND s.user_id = p.user_id
                 WHERE p.user_id = @owner AND p.deleted_at IS NULL AND s.deleted_at IS NULL
-                  AND (@after IS NULL OR p.id > @after)
-                ORDER BY p.id LIMIT @limit FOR UPDATE OF p, s
+                  AND (@after IS NULL OR (s.id, p.id) > (@after_source, @after))
+                ORDER BY s.id, p.id LIMIT @limit FOR UPDATE OF p, s
                 """;
             await using (var command = new NpgsqlCommand(sql, connection, transaction))
             {
                 command.Parameters.AddWithValue("owner", owner);
                 command.Parameters.AddWithValue("after", NpgsqlDbType.Uuid, (object?)after ?? DBNull.Value);
+                command.Parameters.AddWithValue("after_source", NpgsqlDbType.Uuid, (object?)afterSource ?? DBNull.Value);
                 command.Parameters.AddWithValue("limit", BatchSize);
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
@@ -67,7 +74,7 @@ public sealed class JobMatchRepository(NpgsqlDataSource source, DeterministicJob
                         reader.IsDBNull(6) ? null : reader.GetDecimal(6), reader.IsDBNull(7) ? null : reader.GetDecimal(7),
                         reader.IsDBNull(8) ? null : reader.GetDecimal(8), reader.IsDBNull(9) ? null : reader.GetString(9),
                         reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetFieldValue<string[]>(11),
-                        !reader.IsDBNull(12) && reader.GetBoolean(12), reader.GetString(13)));
+                        !reader.IsDBNull(12) && reader.GetBoolean(12), reader.GetString(13), reader.GetGuid(14)));
             }
             if (jobs.Count == 0) break;
             foreach (var job in jobs)
@@ -82,6 +89,7 @@ public sealed class JobMatchRepository(NpgsqlDataSource source, DeterministicJob
                 var outcome = await SaveResultAsync(connection, transaction, owner, profileId, profileVersion, job, result, now, cancellationToken);
                 if (outcome == 1) created++; else if (outcome == 2) updated++; else unchanged++;
                 after = job.Id;
+                afterSource = job.SourceId;
             }
         }
         await transaction.CommitAsync(cancellationToken);

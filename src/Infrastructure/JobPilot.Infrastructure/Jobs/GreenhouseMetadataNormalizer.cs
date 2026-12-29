@@ -48,6 +48,7 @@ internal static class GreenhouseMetadataNormalizer
             else if (value?.Equals("onsite", StringComparison.OrdinalIgnoreCase) == true && attendance != false) remote = false;
             else if (value?.Equals("hybrid", StringComparison.OrdinalIgnoreCase) == true && attendance == true) remote = false;
         }
+        else if (item.TryGetProperty("onsite_required", out _)) remoteObserved = true;
         DateTimeOffset? published = null;
         var publishedObserved = false;
         if (item.TryGetProperty("published_at", out var publishedField))
@@ -64,7 +65,7 @@ internal static class GreenhouseMetadataNormalizer
         decimal? salary = null, minimum = null, maximum = null;
         string? currency = null, period = null;
         var salaryObserved = false; var currencyObserved = false; var periodObserved = false;
-        if (item.TryGetProperty("salary", out var pay) && pay.ValueKind == JsonValueKind.Null) { salaryObserved = true; currencyObserved = true; periodObserved = true; }
+        if (item.TryGetProperty("salary", out var pay) && pay.ValueKind != JsonValueKind.Object) { salaryObserved = true; currencyObserved = true; periodObserved = true; }
         else if (pay.ValueKind == JsonValueKind.Object)
         {
             currencyObserved = pay.TryGetProperty("currency", out var c);
@@ -80,11 +81,14 @@ internal static class GreenhouseMetadataNormalizer
                 if (value is "hour" or "month" or "year") period = value;
             }
             var hasAmount = pay.TryGetProperty("amount", out _); var hasLow = pay.TryGetProperty("min", out _); var hasHigh = pay.TryGetProperty("max", out _);
-            salaryObserved = hasAmount || (hasLow && hasHigh);
+            salaryObserved = hasAmount || hasLow || hasHigh;
             var amount = Number(pay, "amount"); var low = Number(pay, "min"); var high = Number(pay, "max");
             if (hasAmount && !hasLow && !hasHigh) salary = amount;
             else if (!hasAmount && hasLow && hasHigh && low is not null && high is not null && low <= high) { minimum = low; maximum = high; }
         }
+        // An explicit salary object is one observation, including an empty or partial object.
+        if (pay.ValueKind == JsonValueKind.Object && !salaryObserved && !currencyObserved && !periodObserved)
+            salaryObserved = true;
         if (pay.ValueKind == JsonValueKind.Object)
         {
             if (HasDuplicate(pay, "currency")) { currency = null; currencyObserved = true; }
@@ -136,6 +140,7 @@ internal static class GreenhouseMetadataNormalizer
                 }
             }
         }
+        else if (item.TryGetProperty("hiring_eligibility_exclusive", out _)) eligibilityObserved = true;
         if (HasDuplicate(item, "hiring_eligibility") || HasDuplicate(item, "hiring_eligibility_exclusive"))
         { eligibility = null; exclusive = null; eligibilityObserved = true; }
         return (new(location, locationObserved, currency, period, minimum, maximum, salaryObserved,

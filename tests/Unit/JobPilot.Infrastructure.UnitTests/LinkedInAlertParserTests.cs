@@ -11,6 +11,30 @@ public sealed class LinkedInAlertParserTests
     private readonly LinkedInAlertParser parser = new();
 
     [Fact]
+    public async Task MultiJobAlert_LocalAndAmbiguousLabels_DoNotLeakIntoNormalizedEvidence()
+    {
+        const string body = """
+            Developer
+            Salary: USD 6000/month; Remote; US residents only
+            https://linkedin.com/jobs/view/1234567
+            Designer
+            Salary: EUR 5000/year; Remote: maybe
+            https://linkedin.com/jobs/view/7654321
+            Analyst
+            https://linkedin.com/jobs/view/7654322
+            """;
+        var jobs = (await ParseAsync(body)).Jobs;
+        Assert.Equal(3, jobs.Count);
+        Assert.All(jobs, job =>
+        {
+            Assert.Null(job.Normalized);
+            Assert.Null(job.Salary);
+            Assert.Null(job.Remote);
+            Assert.Null(job.PublishedAt);
+        });
+    }
+
+    [Fact]
     public async Task PlainText_ExtractsCanonicalJobWithoutFetching()
     {
         var alert = await ParseAsync("Senior Engineer\nhttps://www.linkedin.com/jobs/view/senior-engineer-1234567890?trackingId=secret");

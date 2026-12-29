@@ -18,6 +18,49 @@ public sealed class LinkedInAlertTests
     private const string Alert = "Engineer\nhttps://www.linkedin.com/jobs/view/software-engineer-1234567890?trk=alert";
 
     [Fact]
+    public async Task MultiJobLabels_RemainUnknown_ReimportKeepsHashAndDoesNotRevive()
+    {
+        const string alert = """
+            Developer
+            Salary: USD 6000/month; Remote; US residents only
+            https://linkedin.com/jobs/view/1234567
+            Designer
+            Salary: EUR 5000/year; Remote: maybe
+            https://linkedin.com/jobs/view/7654321
+            Analyst
+            https://linkedin.com/jobs/view/7654322
+            """;
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        using (var input = TextInput(alert))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input)).StatusCode);
+        var hashes = new Dictionary<string, string>();
+        await using (var command = scenario.Source.CreateCommand("SELECT external_id, content_hash, salary, salary_currency, remote, hiring_eligibility FROM job_postings ORDER BY external_id"))
+        await using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
+            {
+                hashes.Add(reader.GetString(0), reader.GetString(1));
+                for (var i = 2; i < 6; i++) Assert.True(reader.IsDBNull(i));
+            }
+        Assert.Equal(3, hashes.Count);
+        await using (var delete = scenario.Source.CreateCommand("UPDATE job_postings SET deleted_at = now(), version = version + 1 WHERE external_id = '1234567'"))
+            await delete.ExecuteNonQueryAsync();
+        using (var later = TextInput(alert + "\nUnrelated footer"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", later)).StatusCode);
+        await using var verify = scenario.Source.CreateCommand("SELECT external_id, content_hash, version, deleted_at IS NOT NULL FROM job_postings ORDER BY external_id");
+        await using var rows = await verify.ExecuteReaderAsync();
+        var count = 0;
+        while (await rows.ReadAsync())
+        {
+            count++;
+            var id = rows.GetString(0);
+            Assert.Equal(hashes[id], rows.GetString(1));
+            Assert.Equal(id == "1234567" ? 2 : 1, rows.GetInt64(2));
+            Assert.Equal(id == "1234567", rows.GetBoolean(3));
+        }
+        Assert.Equal(3, count);
+    }
+
+    [Fact]
     public async Task ManualTextImport_IsAuthenticatedIdempotentOwnerScopedAndReviewable()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();

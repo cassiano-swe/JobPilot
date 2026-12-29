@@ -12,6 +12,10 @@ public sealed class JobDescriptionProjector : IJobDescriptionProjector
     {
         "p", "div", "span", "br", "ul", "ol", "li", "strong", "b", "em", "i", "h1", "h2", "h3", "h4", "h5", "h6"
     };
+    private static readonly HashSet<string> BreakElements = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "p", "div", "br", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"
+    };
 
     public string? Project(string provider, string description, CancellationToken cancellationToken)
     {
@@ -32,14 +36,15 @@ public sealed class JobDescriptionProjector : IJobDescriptionProjector
                 if (reader.NodeType == XmlNodeType.Element)
                 {
                     if (!SafeElements.Contains(reader.Name) || reader.HasAttributes) return null;
-                    text.Append(' ');
+                    if (BreakElements.Contains(reader.Name)) text.Append(' ');
                 }
                 else if (reader.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace)
                 {
                     text.Append(reader.Value);
                     if (text.Length > MaximumLength) return null;
                 }
-                else if (reader.NodeType == XmlNodeType.EndElement) text.Append(' ');
+                else if (reader.NodeType == XmlNodeType.EndElement && BreakElements.Contains(reader.Name)) text.Append(' ');
+                else if (reader.NodeType == XmlNodeType.EndElement) { }
                 else if (reader.NodeType != XmlNodeType.Comment) return null;
             }
             var result = text.ToString().Trim();

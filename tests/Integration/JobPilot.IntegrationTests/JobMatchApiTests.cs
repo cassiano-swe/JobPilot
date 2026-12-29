@@ -86,10 +86,8 @@ public sealed class JobMatchApiTests
         await using (var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_matches WHERE search_profile_id = @id"))
         { count.Parameters.AddWithValue("id", profile); Assert.Equal(1L, await count.ExecuteScalarAsync()); }
     }
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Refresh_OverCapacity_RollsBackAllRows(bool sourceDeleted)
+    [Fact]
+    public async Task Refresh_OverCapacity_RollsBackAllRows()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();
         var profile = Guid.NewGuid(); var resume = Guid.NewGuid(); var source = Guid.NewGuid();
@@ -110,18 +108,40 @@ public sealed class JobMatchApiTests
             seed.Parameters.AddWithValue("profile", profile); seed.Parameters.AddWithValue("source", source);
             await seed.ExecuteNonQueryAsync();
         }
-        if (sourceDeleted)
-        {
-            await using var deleteSource = scenario.Source.CreateCommand("UPDATE job_sources SET deleted_at = now(), version = version + 1 WHERE id = @id");
-            deleteSource.Parameters.AddWithValue("id", source);
-            await deleteSource.ExecuteNonQueryAsync();
-        }
         var response = await scenario.Owner.PostAsync($"/api/search-profiles/{profile}/matches/refresh", null);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("JOB_MATCH_CAPACITY", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
         await using var count = scenario.Source.CreateCommand("SELECT count(*) FROM job_matches WHERE search_profile_id = @profile");
         count.Parameters.AddWithValue("profile", profile);
         Assert.Equal(0L, await count.ExecuteScalarAsync());
+    }
+    [Fact]
+    public async Task Refresh_PostingsFromDeletedSource_DoNotConsumeCapacity()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var profile = Guid.NewGuid(); var resume = Guid.NewGuid(); var deleted = Guid.NewGuid(); var active = Guid.NewGuid();
+        await using (var seed = scenario.Source.CreateCommand("""
+            INSERT INTO resumes (id, user_id, name) VALUES (@resume, @owner, 'Resume');
+            INSERT INTO search_profiles (id, user_id, resume_id, target_titles, remote_only, minimum_score, maximum_age_days, is_active)
+                VALUES (@profile, @owner, @resume, ARRAY['Developer'], false, 0, 30, true);
+            INSERT INTO job_sources (id, user_id, provider, board, deleted_at) VALUES
+                (@deleted, @owner, 'greenhouse', 'old', now()), (@active, @owner, 'greenhouse', 'current', NULL);
+            INSERT INTO job_postings (id, user_id, source_id, external_id, title, description, url, content_hash)
+                SELECT gen_random_uuid(), @owner, @deleted, n::text, 'Developer', '', 'https://example.test/job', repeat('a',64)
+                FROM generate_series(1, 2001) n;
+            INSERT INTO job_postings (id, user_id, source_id, external_id, title, description, url, content_hash)
+                VALUES (gen_random_uuid(), @owner, @active, 'active', 'Developer', '', 'https://example.test/active', repeat('b',64));
+            """))
+        {
+            seed.Parameters.AddWithValue("resume", resume); seed.Parameters.AddWithValue("owner", TestJwt.UserId);
+            seed.Parameters.AddWithValue("profile", profile); seed.Parameters.AddWithValue("deleted", deleted); seed.Parameters.AddWithValue("active", active);
+            await seed.ExecuteNonQueryAsync();
+        }
+        var response = await scenario.Owner.PostAsync($"/api/search-profiles/{profile}/matches/refresh", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var summary = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, summary.GetProperty("evaluated").GetInt32());
+        Assert.Equal(1, summary.GetProperty("created").GetInt32());
     }
     [Fact]
     public async Task List_UsesDefaultFiltersOrderingAndReadOnlyStaleness()
