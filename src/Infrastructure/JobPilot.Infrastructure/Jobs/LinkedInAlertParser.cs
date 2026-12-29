@@ -21,6 +21,7 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
     };
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly Regex AnchorPattern = new("<a\\b[^>]*\\bhref\\s*=\\s*(?:\"(?<url>[^\"]+)\"|'(?<url>[^']+)'|(?<url>[^\\s>]+))[^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+    private static readonly Regex PlainJobAnchorPattern = new("^<a\\s+href\\s*=\\s*(?:\"[^\"]+\"|'[^']+')\\s*>[^<>]+</a\\s*>$", RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
     private static readonly Regex UrlPattern = new("https?://[^\\s<>\"']+", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     private static readonly Regex JobPathPattern = new("^/jobs/view/(?:[^/?#]*-)?(?<id>[0-9]{5,20})/?$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     private static readonly Regex TagPattern = new("<[^>]+>", RegexOptions.Singleline, TimeSpan.FromSeconds(1));
@@ -315,29 +316,49 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
             foreach (Match anchor in AnchorPattern.Matches(body))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                AddJob(jobs, WebUtility.HtmlDecode(anchor.Groups["url"].Value), CleanText(anchor.Groups["text"].Value), body, anchor.Index, alertMetadata);
+                var text = CleanText(anchor.Groups["text"].Value);
+                var reliable = PlainJobAnchorPattern.IsMatch(anchor.Value) && !text.Contains(':') &&
+                    !text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(text);
+                AddJob(jobs, WebUtility.HtmlDecode(anchor.Groups["url"].Value), reliable ? text : null, true, alertMetadata);
             }
             foreach (Match link in UrlPattern.Matches(WebUtility.HtmlDecode(body)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                AddJob(jobs, link.Value.TrimEnd('.', ',', ';', ')', ']', '}'), null, body, link.Index, alertMetadata);
+                AddJob(jobs, link.Value.TrimEnd('.', ',', ';', ')', ']', '}'), null, false, alertMetadata);
             }
         }
         return jobs.Values.OrderBy(job => job.ExternalId, StringComparer.Ordinal).ToArray();
     }
 
-    private static void AddJob(Dictionary<string, ProviderJob> jobs, string candidateUrl, string? anchorTitle, string body, int index, IReadOnlyDictionary<string, string> alertMetadata)
+    private static void AddJob(Dictionary<string, ProviderJob> jobs, string candidateUrl, string? anchorTitle, bool isAnchor, IReadOnlyDictionary<string, string> alertMetadata)
     {
         if (!TryCanonicalize(candidateUrl, out var externalId, out var canonicalUrl)) return;
-        if (jobs.ContainsKey(externalId)) return;
+        if (jobs.TryGetValue(externalId, out var existing))
+        {
+            if (isAnchor && existing.Metadata?.ContainsKey("linkedin.titleEvidence") == true &&
+                (anchorTitle is null || !string.Equals(existing.Title, anchorTitle, StringComparison.Ordinal)))
+            {
+                var existingMetadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
+                foreach (var entry in existing.Metadata) existingMetadata.Add(entry.Key, entry.Value);
+                existingMetadata.Remove("linkedin.titleEvidence");
+                var fallback = $"LinkedIn job {externalId}";
+                jobs[externalId] = existing with
+                {
+                    Title = fallback,
+                    Metadata = existingMetadata,
+                    ContentHash = HashJob(externalId, fallback, existing.Description, existing.Url, existingMetadata)
+                };
+            }
+            return;
+        }
         if (jobs.Count >= LinkedInAlertLimits.MaximumJobs)
             throw new InvalidLinkedInAlertException($"An alert may contain at most {LinkedInAlertLimits.MaximumJobs} jobs.");
 
-        var title = string.IsNullOrWhiteSpace(anchorTitle) ? FindPreviousLine(body, index) : anchorTitle;
-        title = string.IsNullOrWhiteSpace(title) ? $"LinkedIn job {externalId}" : Bound(title, 200);
+        var title = anchorTitle ?? $"LinkedIn job {externalId}";
         var metadata = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in alertMetadata) metadata[item.Key] = item.Value;
         metadata["linkedin.originalUrl"] = Bound(WebUtility.HtmlDecode(candidateUrl), 2048);
+        if (anchorTitle is not null) metadata["linkedin.titleEvidence"] = "anchor-text-v1";
         var description = metadata.TryGetValue("header.subject", out var subject) && !string.IsNullOrWhiteSpace(subject)
             ? Bound(subject, 200000)
             : "Imported from a user-provided LinkedIn alert.";
@@ -357,18 +378,6 @@ public sealed class LinkedInAlertParser : ILinkedInAlertParser
         externalId = match.Groups["id"].Value;
         canonicalUrl = $"https://www.linkedin.com/jobs/view/{externalId}";
         return true;
-    }
-
-    private static string? FindPreviousLine(string body, int index)
-    {
-        var before = body[..Math.Clamp(index, 0, body.Length)].Replace("\r\n", "\n", StringComparison.Ordinal);
-        foreach (var line in before.Split('\n').Reverse())
-        {
-            var candidate = CleanText(line);
-            if (candidate.Length == 0 || candidate.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-            return candidate;
-        }
-        return null;
     }
 
     private static string CleanText(string value)

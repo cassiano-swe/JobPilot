@@ -217,6 +217,40 @@ public sealed class JobMatchApiTests
     }
 
     [Fact]
+    public async Task Refresh_MultipleSourcesAcrossBatches_EvaluatesEachPostingExactlyOnce()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var profile = Guid.NewGuid(); var resume = Guid.NewGuid(); var first = Guid.NewGuid(); var second = Guid.NewGuid();
+        await using (var seed = scenario.Source.CreateCommand("""
+            INSERT INTO resumes (id, user_id, name) VALUES (@resume, @owner, 'Resume');
+            INSERT INTO search_profiles (id, user_id, resume_id, target_titles, remote_only, minimum_score, maximum_age_days, is_active)
+                VALUES (@profile, @owner, @resume, ARRAY['Developer'], false, 0, 30, true);
+            INSERT INTO job_sources (id, user_id, provider, board) VALUES (@first, @owner, 'greenhouse', 'batch-a'), (@second, @owner, 'greenhouse', 'batch-b');
+            INSERT INTO job_postings (id, user_id, source_id, external_id, title, description, url, content_hash)
+                SELECT gen_random_uuid(), @owner, CASE WHEN n <= 75 THEN @first ELSE @second END, n::text,
+                       'Developer', '', 'https://example.test/' || n, repeat('a',64) FROM generate_series(1, 150) n;
+            """))
+        {
+            seed.Parameters.AddWithValue("owner", TestJwt.UserId); seed.Parameters.AddWithValue("profile", profile);
+            seed.Parameters.AddWithValue("resume", resume); seed.Parameters.AddWithValue("first", first); seed.Parameters.AddWithValue("second", second);
+            await seed.ExecuteNonQueryAsync();
+        }
+        var path = $"/api/search-profiles/{profile}/matches/refresh";
+        var firstRun = await scenario.Owner.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.OK, firstRun.StatusCode);
+        var summary = await firstRun.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(150, summary.GetProperty("evaluated").GetInt32());
+        Assert.Equal(150, summary.GetProperty("created").GetInt32());
+        var repeated = await scenario.Owner.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        Assert.Equal(150, (await repeated.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("unchanged").GetInt32());
+        await using var count = scenario.Source.CreateCommand("SELECT count(*), count(DISTINCT job_posting_id) FROM job_matches WHERE search_profile_id = @profile");
+        count.Parameters.AddWithValue("profile", profile);
+        await using var rows = await count.ExecuteReaderAsync();
+        Assert.True(await rows.ReadAsync()); Assert.Equal(150, rows.GetInt64(0)); Assert.Equal(150, rows.GetInt64(1));
+    }
+
+    [Fact]
     public async Task Refresh_AtCapacity_ProcessesEveryPosting()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();

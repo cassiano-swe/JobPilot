@@ -16,7 +16,7 @@ public sealed partial class DeterministicJobFilter
     {
         cancellationToken.ThrowIfCancellationRequested();
         var profile = prepared.Profile;
-        var title = Tokens(posting.Title, cancellationToken);
+        var title = posting.Title is null ? [] : Tokens(posting.Title, cancellationToken);
         var description = posting.ReliableDescription is null || prepared.Skills.Length == 0
             ? [] : Tokens(posting.ReliableDescription, cancellationToken);
         RestrictionResult[] results =

@@ -53,7 +53,9 @@ public sealed class JobMatchRepository(NpgsqlDataSource source, DeterministicJob
         {
             var jobs = new List<MatchRefreshPosting>();
             const string sql = """
-                SELECT p.id, p.version, p.title, p.description, p.remote, p.published_at, p.salary,
+                SELECT p.id, p.version, CASE WHEN s.provider = 'linkedin-alert' AND
+                           p.metadata->>'linkedin.titleEvidence' IS DISTINCT FROM 'anchor-text-v1' THEN NULL ELSE p.title END,
+                       p.description, p.remote, p.published_at, p.salary,
                        p.salary_min, p.salary_max, p.salary_currency, p.salary_period, p.hiring_eligibility,
                        p.hiring_eligibility_exclusive, s.provider, s.id
                 FROM job_postings p JOIN job_sources s ON s.id = p.source_id AND s.user_id = p.user_id
@@ -69,7 +71,7 @@ public sealed class JobMatchRepository(NpgsqlDataSource source, DeterministicJob
                 command.Parameters.AddWithValue("limit", BatchSize);
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
-                    jobs.Add(new(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3),
+                    jobs.Add(new(reader.GetGuid(0), reader.GetInt64(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3),
                         reader.IsDBNull(4) ? null : reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
                         reader.IsDBNull(6) ? null : reader.GetDecimal(6), reader.IsDBNull(7) ? null : reader.GetDecimal(7),
                         reader.IsDBNull(8) ? null : reader.GetDecimal(8), reader.IsDBNull(9) ? null : reader.GetString(9),
