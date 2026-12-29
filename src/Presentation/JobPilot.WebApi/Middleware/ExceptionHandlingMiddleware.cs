@@ -2,6 +2,7 @@ using FluentValidation;
 using JobPilot.Application.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 using JobPilot.Application.UseCases.Jobs;
+using JobPilot.Application.UseCases.JobMatches;
 
 namespace JobPilot.WebApi.Middleware;
 
@@ -23,6 +24,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
                 InvalidResumeDocumentException => (StatusCodes.Status400BadRequest, "about:blank", "Invalid resume document", exception.Message),
                 ResumeTextRequiredException => (StatusCodes.Status422UnprocessableEntity, "about:blank", "Resume text required", exception.Message),
                 JobProviderException => (StatusCodes.Status502BadGateway, "about:blank", "Job provider unavailable", "The job provider could not complete the request."),
+                JobMatchCapacityException => (StatusCodes.Status503ServiceUnavailable, "about:blank", "Match refresh capacity exceeded", "The match refresh could not complete within its limits."),
                 JobDiscoveryCapacityException => (StatusCodes.Status503ServiceUnavailable, "about:blank", "Job discovery busy", "Job discovery capacity is temporarily exhausted."),
                 InvalidLinkedInAlertException => (StatusCodes.Status400BadRequest, "about:blank", "Invalid LinkedIn alert", exception.Message),
                 LinkedInAlertNoJobsException => (StatusCodes.Status422UnprocessableEntity, "about:blank", "LinkedIn alert contains no jobs", exception.Message),
@@ -46,6 +48,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             if (exception is InvalidResumeDocumentException) problem.Extensions["errorCode"] = "INVALID_RESUME_DOCUMENT";
             if (exception is ResumeTextRequiredException) problem.Extensions["errorCode"] = "RESUME_TEXT_REQUIRED";
             if (exception is JobProviderException) problem.Extensions["errorCode"] = "JOB_PROVIDER_ERROR";
+            if (exception is JobMatchCapacityException) problem.Extensions["errorCode"] = "JOB_MATCH_CAPACITY";
             if (exception is JobDiscoveryCapacityException) problem.Extensions["errorCode"] = "JOB_DISCOVERY_CAPACITY";
             if (exception is InvalidLinkedInAlertException) problem.Extensions["errorCode"] = "INVALID_LINKEDIN_ALERT";
             if (exception is LinkedInAlertNoJobsException) problem.Extensions["errorCode"] = "LINKEDIN_ALERT_NO_JOBS";

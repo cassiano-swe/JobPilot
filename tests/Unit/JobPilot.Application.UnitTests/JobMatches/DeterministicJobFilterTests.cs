@@ -62,6 +62,9 @@ public sealed class DeterministicJobFilterTests
     [InlineData("Brazil", "BR", "LOCATION_MATCH")]
     [InlineData("Brazil", "LATAM", "LOCATION_MATCH")]
     [InlineData("Brazil", "Worldwide", "LOCATION_MATCH")]
+    [InlineData("Brazil", "Remote — Brazil", "LOCATION_MATCH")]
+    [InlineData("Brazil", "Remote — LATAM", "LOCATION_MATCH")]
+    [InlineData("Brazil", "Remote - Worldwide", "LOCATION_MATCH")]
     [InlineData("Brazil", "US", "LOCATION_MISMATCH")]
     [InlineData("Paris", "US", "LOCATION_UNKNOWN")]
     public void Evaluate_ExplicitGeography_UsesConservativeMapping(string location, string eligibility, string code)
@@ -115,7 +118,11 @@ public sealed class DeterministicJobFilterTests
     [Theory]
     [InlineData("???", "Worldwide", "LOCATION_UNKNOWN")]
     [InlineData("Brazil", "Worldwide", "LOCATION_MATCH")]
+    [InlineData("Brazil", "Remote — Brazil", "LOCATION_MATCH")]
+    [InlineData("Brazil", "Remote — LATAM", "LOCATION_MATCH")]
+    [InlineData("Brazil", "Remote - Worldwide", "LOCATION_MATCH")]
     [InlineData("Paris", "Paris", "LOCATION_MATCH")]
+    [InlineData("Paris", "Remote — Paris", "LOCATION_MATCH")]
     public void Evaluate_WorldwideRequiresKnownLocationOrExactLabel(string location, string evidence, string code)
     {
         var result = filter.Evaluate(Profile with { Location = location }, Posting with { HiringEligibility = [evidence] }, Now);

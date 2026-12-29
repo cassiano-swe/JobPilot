@@ -81,17 +81,21 @@ public sealed class LinkedInAlertRepository(NpgsqlDataSource source) : ILinkedIn
 
     private static async Task UpsertJobAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid owner, Guid sourceId, JobPilot.Application.UseCases.Jobs.ProviderJob job, CancellationToken cancellationToken)
     {
+        var merged = await JobMetadataMerger.MergeAsync(connection, transaction, owner, sourceId, job, cancellationToken);
         const string sql = """
             INSERT INTO job_postings
                 (id, user_id, source_id, external_id, title, company, description, remote,
-                 published_at, salary, url, content_hash, metadata)
+                 published_at, salary, url, content_hash, metadata, location, salary_currency, salary_period, salary_min, salary_max, hiring_eligibility, hiring_eligibility_exclusive)
             VALUES
                 (@id, @owner, @source, @external, @title, @company, @description, @remote,
-                 @published, @salary, @url, @hash, @metadata)
+                 @published, @salary, @url, @hash, @metadata, @location, @currency, @period, @min, @max, @eligibility, @exclusive)
             ON CONFLICT (source_id, external_id) DO UPDATE SET
                 title = EXCLUDED.title, company = EXCLUDED.company, description = EXCLUDED.description,
                 remote = EXCLUDED.remote, published_at = EXCLUDED.published_at, salary = EXCLUDED.salary,
                 url = EXCLUDED.url, content_hash = EXCLUDED.content_hash, metadata = EXCLUDED.metadata,
+                location = EXCLUDED.location, salary_currency = EXCLUDED.salary_currency, salary_period = EXCLUDED.salary_period,
+                salary_min = EXCLUDED.salary_min, salary_max = EXCLUDED.salary_max, hiring_eligibility = EXCLUDED.hiring_eligibility,
+                hiring_eligibility_exclusive = EXCLUDED.hiring_eligibility_exclusive,
                 version = job_postings.version + 1, updated_at = now()
             WHERE job_postings.user_id = @owner AND job_postings.deleted_at IS NULL
                 AND job_postings.content_hash <> EXCLUDED.content_hash
@@ -102,13 +106,14 @@ public sealed class LinkedInAlertRepository(NpgsqlDataSource source) : ILinkedIn
         command.Parameters.AddWithValue("source", NpgsqlDbType.Uuid, sourceId);
         command.Parameters.AddWithValue("external", NpgsqlDbType.Varchar, job.ExternalId);
         command.Parameters.AddWithValue("title", NpgsqlDbType.Varchar, job.Title);
-        command.Parameters.AddWithValue("company", NpgsqlDbType.Varchar, (object?)job.Company ?? DBNull.Value);
+        command.Parameters.AddWithValue("company", NpgsqlDbType.Varchar, (object?)merged.Company ?? DBNull.Value);
         command.Parameters.AddWithValue("description", NpgsqlDbType.Text, job.Description);
-        command.Parameters.AddWithValue("remote", NpgsqlDbType.Boolean, (object?)job.Remote ?? DBNull.Value);
-        command.Parameters.AddWithValue("published", NpgsqlDbType.TimestampTz, (object?)job.PublishedAt ?? DBNull.Value);
-        command.Parameters.AddWithValue("salary", NpgsqlDbType.Numeric, (object?)job.Salary ?? DBNull.Value);
+        command.Parameters.AddWithValue("remote", NpgsqlDbType.Boolean, (object?)merged.Remote ?? DBNull.Value);
+        command.Parameters.AddWithValue("published", NpgsqlDbType.TimestampTz, (object?)merged.PublishedAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("salary", NpgsqlDbType.Numeric, (object?)merged.Salary ?? DBNull.Value);
         command.Parameters.AddWithValue("url", NpgsqlDbType.Varchar, job.Url);
-        command.Parameters.AddWithValue("hash", NpgsqlDbType.Varchar, job.ContentHash);
+        command.Parameters.AddWithValue("hash", NpgsqlDbType.Varchar, merged.ContentHash);
+        JobMetadataMerger.AddParameters(command, merged);
         command.Parameters.AddWithValue("metadata", NpgsqlDbType.Jsonb, Serialize(job.Metadata ?? new Dictionary<string, string>()));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

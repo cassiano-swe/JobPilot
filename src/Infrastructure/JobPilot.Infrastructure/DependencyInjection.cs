@@ -28,6 +28,7 @@ using JobPilot.Application.Abstractions.Jobs;
 using JobPilot.Application.UseCases.Jobs;
 using JobPilot.Infrastructure.Jobs;
 using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
+using JobPilot.Application.UseCases.JobMatches;
 
 namespace JobPilot.Infrastructure;
 
@@ -42,6 +43,13 @@ public static class DependencyInjection
         services.AddScoped<IResumeRepository, ResumeRepository>();
         services.AddScoped<ISearchProfileRepository, SearchProfileRepository>();
         services.AddScoped<IJobRepository, JobRepository>();
+        services.AddScoped<IJobMatchRepository, JobMatchRepository>();
+        services.AddSingleton<IJobDescriptionProjector, JobDescriptionProjector>();
+        services.AddSingleton<DeterministicJobFilter>();
+        services.AddScoped<JobMatchListQueryValidator>();
+        services.AddScoped<RefreshJobMatchesHandler>();
+        services.AddScoped<ListJobMatchesHandler>();
+        services.AddScoped<DismissJobMatchHandler>();
         services.AddScoped<IJobDiscoveryOwnerRepository, JobDiscoveryOwnerRepository>();
         services.AddSingleton<IJobDiscoveryLock>(_ =>
         {

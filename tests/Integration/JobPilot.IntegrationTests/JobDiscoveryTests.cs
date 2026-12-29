@@ -12,6 +12,53 @@ namespace JobPilot.IntegrationTests;
 public sealed class JobDiscoveryTests
 {
     [Fact]
+    public async Task Import_NormalizedChanges_UpdateHashAndPreserveMissingEvidence()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var repository = new JobRepository(scenario.Source);
+        var job = new FakeProvider().Jobs[0] with
+        {
+            PublishedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(7),
+            Salary = 5000m,
+            Remote = true,
+            Normalized = new(Location: "Brazil", LocationObserved: true,
+            SalaryCurrency: "USD", SalaryPeriod: "month", SalaryObserved: true, HiringEligibility: ["US"],
+            HiringEligibilityExclusive: true, EligibilityObserved: true, RemoteObserved: true,
+            SalaryCurrencyObserved: true, SalaryPeriodObserved: true)
+        };
+        var first = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        Assert.True(await repository.ImportAsync(TestJwt.UserId, "example", first, [job], default));
+        var original = Assert.Single(await repository.ListAsync(TestJwt.UserId, 10, 0, default));
+        Assert.Equal("Brazil", original.Normalized!.Location);
+        var replay = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await repository.ImportAsync(TestJwt.UserId, "example", replay, [job], default);
+        Assert.Equal(1, Assert.Single(await repository.ListAsync(TestJwt.UserId, 10, 0, default)).Version);
+        var missing = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await repository.ImportAsync(TestJwt.UserId, "example", missing, [job with { Salary = null, PublishedAt = null, Remote = null, Normalized = new() }], default);
+        var preserved = Assert.Single(await repository.ListAsync(TestJwt.UserId, 10, 0, default));
+        Assert.Equal("Brazil", preserved.Normalized!.Location);
+        Assert.Equal(original.ContentHash, preserved.ContentHash);
+        Assert.Equal(1, preserved.Version);
+        var changed = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await repository.ImportAsync(TestJwt.UserId, "example", changed, [job with { Normalized = new(Location: "Canada", LocationObserved: true) }], default);
+        var updated = Assert.Single(await repository.ListAsync(TestJwt.UserId, 10, 0, default));
+        Assert.Equal("Canada", updated.Normalized!.Location);
+        Assert.NotEqual(original.ContentHash, updated.ContentHash);
+        Assert.Equal(2, updated.Version);
+        var removed = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await repository.ImportAsync(TestJwt.UserId, "example", removed, [job with { Normalized = new(LocationObserved: true) }], default);
+        Assert.Null(Assert.Single(await repository.ListAsync(TestJwt.UserId, 10, 0, default)).Normalized!.Location);
+        var unknown = (await repository.BeginDiscoveryAsync(TestJwt.UserId, "example", default))!.Value;
+        await repository.ImportAsync(TestJwt.UserId, "example", unknown, [job with { Salary = null, PublishedAt = null, Remote = null,
+            Normalized = new(RemoteObserved: true, PublishedAtObserved: true, EligibilityObserved: true) }], default);
+        var cleared = Assert.Single(await repository.ListAsync(TestJwt.UserId, 10, 0, default));
+        Assert.Null(cleared.Remote);
+        Assert.Null(cleared.PublishedAt);
+        Assert.Null(cleared.Normalized!.HiringEligibility);
+        Assert.Null(cleared.Normalized.HiringEligibilityExclusive);
+    }
+
+    [Fact]
     public async Task RunAndList_RepeatImportsAreIdempotentAndOwnerScoped()
     {
         var provider = new FakeProvider();

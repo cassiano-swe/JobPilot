@@ -47,7 +47,7 @@ public sealed partial class GreenhouseJobProvider : IJobProvider
             }
             buffer.Position = 0;
             using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: timeout.Token);
-            return Parse(document.RootElement);
+            return Parse(document.RootElement, timeout.Token);
         }
         catch (JobProviderException) { throw; }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -83,14 +83,18 @@ public sealed partial class GreenhouseJobProvider : IJobProvider
         return null;
     }
 
-    private static IReadOnlyList<ProviderJob> Parse(JsonElement root)
+    private static IReadOnlyList<ProviderJob> Parse(JsonElement root, CancellationToken cancellationToken)
     {
+        if (GreenhouseMetadataNormalizer.HasDuplicate(root, "jobs")) throw new JobProviderException();
         var array = root.GetProperty("jobs");
         if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() > 1000) throw new JobProviderException();
         var result = new List<ProviderJob>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in array.EnumerateArray())
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (new[] { "id", "title", "absolute_url", "content" }.Any(name => GreenhouseMetadataNormalizer.HasDuplicate(item, name)))
+                throw new JobProviderException();
             if (!item.GetProperty("id").TryGetInt64(out var id) || id <= 0) throw new JobProviderException();
             var externalId = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (!ids.Add(externalId)) throw new JobProviderException();
@@ -104,8 +108,10 @@ public sealed partial class GreenhouseJobProvider : IJobProvider
                 description = WebUtility.HtmlDecode(content.GetString() ?? "").Trim();
             }
             if (description.Length > 200000 || description.Contains('\0')) throw new JobProviderException();
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { title, url, description }))));
-            result.Add(new(externalId, title, null, description, null, null, null, url, hash));
+            var (normalized, company, remote, published, salary) = GreenhouseMetadataNormalizer.Normalize(item);
+            var hashInput = JsonSerializer.Serialize(new { externalId, title, url, description, company, remote, published, salary, normalized });
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput)));
+            result.Add(new(externalId, title, company, description, remote, published, salary, url, hash, Normalized: normalized));
         }
         return result;
     }

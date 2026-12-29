@@ -44,7 +44,7 @@ public sealed partial class DeterministicJobFilter
     {
         if (string.IsNullOrWhiteSpace(profile.Location)) return NotApplicable("Location");
         if (posting.HiringEligibility is not { Count: > 0 } labels) return Result("Location", "Unknown", "LOCATION_UNKNOWN");
-        if (labels.Count == 1 && string.Equals(labels[0].Trim().Normalize(NormalizationForm.FormC), profile.Location.Trim().Normalize(NormalizationForm.FormC), StringComparison.OrdinalIgnoreCase))
+        if (labels.Count == 1 && string.Equals(LocationLabel(labels[0]), LocationLabel(profile.Location), StringComparison.OrdinalIgnoreCase))
             return Result("Location", "Passed", "LOCATION_MATCH");
         var profileLocation = Geography(profile.Location);
         var mapped = labels.Select(Geography).ToArray();
@@ -58,14 +58,25 @@ public sealed partial class DeterministicJobFilter
         return Result("Location", "Unknown", "LOCATION_UNKNOWN");
     }
 
-    private static string? Geography(string value) => value.Trim().Normalize(NormalizationForm.FormC).ToUpperInvariant() switch
+    private static string? Geography(string value)
     {
-        "BRAZIL" or "BRASIL" or "BR" => "br",
-        "UNITED STATES" or "USA" or "US" => "us",
-        "LATIN AMERICA" or "LATAM" => "latam",
-        "WORLDWIDE" or "GLOBAL" or "ANYWHERE" => "world",
-        _ => null
-    };
+        return LocationLabel(value).ToUpperInvariant() switch
+        {
+            "BRAZIL" or "BRASIL" or "BR" => "br",
+            "UNITED STATES" or "USA" or "US" => "us",
+            "LATIN AMERICA" or "LATAM" => "latam",
+            "WORLDWIDE" or "GLOBAL" or "ANYWHERE" => "world",
+            _ => null
+        };
+    }
+
+    private static string LocationLabel(string value)
+    {
+        var label = value.Trim().Normalize(NormalizationForm.FormC);
+        foreach (var prefix in new[] { "REMOTE — ", "REMOTE – ", "REMOTE - " })
+            if (label.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return label[prefix.Length..].Trim();
+        return label;
+    }
 
     private static RestrictionResult Remote(FilterProfile profile, FilterPosting posting)
     {
