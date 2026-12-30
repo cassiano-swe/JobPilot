@@ -26,6 +26,98 @@ public sealed class GreenhouseJobProviderTests
         Assert.Equal(64, job.ContentHash.Length);
     }
 
+    [Fact]
+    public async Task Fetch_ExplicitJobFields_NormalizesWithoutInferringEligibilityFromOffice()
+    {
+        const string body = """{"jobs":[{"id":1,"title":"Developer","absolute_url":"https://example.test/1","location":{"name":"São Paulo"},"workplace_type":"remote","published_at":"2026-01-01T00:00:00Z","salary":{"min":5000,"max":7000,"currency":"usd","period":"month"}}]}""";
+        var job = Assert.Single(await Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+        Assert.Equal("São Paulo", job.Normalized!.Location);
+        Assert.Null(job.Normalized.HiringEligibility);
+        Assert.True(job.Remote);
+        Assert.Equal("USD", job.Normalized.SalaryCurrency);
+        Assert.Equal(5000, job.Normalized.SalaryMin);
+        Assert.Equal(7000, job.Normalized.SalaryMax);
+        Assert.Null(job.Salary);
+        Assert.NotNull(job.PublishedAt);
+    }
+
+    [Fact]
+    public async Task Fetch_ChangesOnlyLocation_ChangesHash()
+    {
+        const string first = """{"jobs":[{"id":1,"title":"Developer","absolute_url":"https://example.test/1","location":{"name":"Brazil"}}]}""";
+        var second = first.Replace("Brazil", "Canada", StringComparison.Ordinal);
+        var one = Assert.Single(await Create(HttpStatusCode.OK, first).FetchAsync("example", default));
+        var two = Assert.Single(await Create(HttpStatusCode.OK, second).FetchAsync("example", default));
+        Assert.NotEqual(one.ContentHash, two.ContentHash);
+    }
+
+    [Fact]
+    public async Task Fetch_ExplicitEligibilityAndMalformedSalary_RemainsConservative()
+    {
+        const string body = """{"jobs":[{"id":1,"title":"Developer","absolute_url":"https://example.test/1","workplace_type":"hybrid","published_at":"2026-01-01T00:00:00","salary":{"min":7000,"max":5000,"currency":"$","period":"week"},"hiring_eligibility":["US"],"hiring_eligibility_exclusive":true}]}""";
+        var job = Assert.Single(await Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+        Assert.Null(job.Remote);
+        Assert.Null(job.PublishedAt);
+        Assert.True(job.Normalized!.PublishedAtObserved);
+        Assert.Null(job.Normalized.SalaryCurrency);
+        Assert.Null(job.Normalized.SalaryPeriod);
+        Assert.Null(job.Normalized.SalaryMin);
+        Assert.Equal(new[] { "US" }, job.Normalized.HiringEligibility);
+        Assert.True(job.Normalized.HiringEligibilityExclusive);
+    }
+
+    [Fact]
+    public async Task Fetch_InvalidExplicitEligibility_DoesNotPreservePriorEvidence()
+    {
+        const string body = """{"jobs":[{"id":1,"title":"Developer","absolute_url":"https://example.test/1","hiring_eligibility":["US",12],"published_at":"not-a-date","workplace_type":"remote","onsite_required":true}]}""";
+        var job = Assert.Single(await Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+        Assert.True(job.Normalized!.EligibilityObserved);
+        Assert.Null(job.Normalized.HiringEligibility);
+        Assert.True(job.Normalized.PublishedAtObserved);
+        Assert.Null(job.PublishedAt);
+        Assert.True(job.Normalized.RemoteObserved);
+        Assert.Null(job.Remote);
+    }
+
+    [Fact]
+    public async Task Fetch_DuplicateConflictingJobFields_DoNotInventEvidence()
+    {
+        const string body = """{"jobs":[{"id":1,"title":"Developer","absolute_url":"https://example.test/1","workplace_type":"remote","workplace_type":"onsite","published_at":"2026-01-01T00:00:00Z","published_at":"2025-01-01T00:00:00Z","salary":{"amount":5000,"currency":"USD","currency":"EUR","period":"month"},"hiring_eligibility":["US"],"hiring_eligibility":["BR"]}]}""";
+        var job = Assert.Single(await Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+        Assert.Null(job.Remote);
+        Assert.Null(job.PublishedAt);
+        Assert.Null(job.Normalized!.SalaryCurrency);
+        Assert.Null(job.Normalized.HiringEligibility);
+        Assert.True(job.Normalized.RemoteObserved);
+        Assert.True(job.Normalized.PublishedAtObserved);
+        Assert.True(job.Normalized.SalaryCurrencyObserved);
+        Assert.True(job.Normalized.EligibilityObserved);
+    }
+
+    [Theory]
+    [InlineData("remote", true, null)]
+    [InlineData("onsite", false, null)]
+    [InlineData("hybrid", true, false)]
+    [InlineData("hybrid", false, null)]
+    public async Task Fetch_ContradictoryOrConditionalModality_RemainsUnknown(string workplace, bool attendance, bool? expected)
+    {
+        var body = "{\"jobs\":[{\"id\":1,\"title\":\"Developer\",\"absolute_url\":\"https://example.test/1\",\"workplace_type\":\"" + workplace + "\",\"onsite_required\":" + attendance.ToString().ToLowerInvariant() + "}]}";
+        var job = Assert.Single(await Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+        Assert.Equal(expected, job.Remote);
+        Assert.True(job.Normalized!.RemoteObserved);
+    }
+
+    [Theory]
+    [InlineData("US residents only", true)]
+    [InlineData("US", false)]
+    public async Task Fetch_Eligibility_OnlyExplicitRestrictionsAreExclusive(string label, bool expectedExclusive)
+    {
+        var body = "{\"jobs\":[{\"id\":1,\"title\":\"Developer\",\"absolute_url\":\"https://example.test/1\",\"hiring_eligibility\":[\"" + label + "\"]}]}";
+        var job = Assert.Single(await Create(HttpStatusCode.OK, body).FetchAsync("example", default));
+        Assert.Equal(new[] { "US" }, job.Normalized!.HiringEligibility);
+        Assert.Equal(expectedExclusive, job.Normalized.HiringEligibilityExclusive == true);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, true)]
     [InlineData(HttpStatusCode.InternalServerError, true)]
@@ -41,8 +133,10 @@ public sealed class GreenhouseJobProviderTests
     [Theory]
     [InlineData("not json")]
     [InlineData("{}")]
+    [InlineData("{\"jobs\":[],\"jobs\":[]}")]
     [InlineData("{\"jobs\":[] , \"other\":")]
     [InlineData("{\"jobs\":[{\"id\":1}]}")]
+    [InlineData("{\"jobs\":[{\"id\":1,\"id\":2,\"title\":\"a\",\"absolute_url\":\"https://example.test\"}]}")]
     [InlineData("{\"jobs\":[{\"id\":1,\"title\":\"a\",\"absolute_url\":\"http://example.test\"}]}")]
     [InlineData("{\"jobs\":[{\"id\":1,\"title\":\"a\",\"absolute_url\":\"https://example.test\",\"content\":42}]}")]
     [InlineData("{\"jobs\":[{\"id\":1,\"title\":\"a\",\"absolute_url\":\"https://example.test\",\"content\":\"\\u0000\"}]}")]

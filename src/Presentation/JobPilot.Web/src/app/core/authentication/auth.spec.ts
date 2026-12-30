@@ -142,6 +142,8 @@ describe('Authentication', () => {
       ['POST', '/business-api/api/search-profiles'],
       ['PUT', '/business-api/api/search-profiles/00000000-0000-0000-0000-000000000001/active'],
       ['DELETE', '/business-api/api/search-profiles/00000000-0000-0000-0000-000000000001?version=1'],
+      ['POST', '/business-api/api/search-profiles/00000000-0000-0000-0000-000000000001/matches/refresh'],
+      ['POST', '/business-api/api/matches/00000000-0000-0000-0000-000000000001/dismiss'],
       ['GET', '/business-api/api/jobs?limit=50'],
       ['POST', '/business-api/api/job-discovery/run'],
       ['POST', '/business-api/api/job-discovery/linkedin-alerts'],
@@ -165,6 +167,9 @@ describe('Authentication', () => {
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/candidate-profile')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/resumes')).toBeFalse();
     expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/search-profiles')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('/business-api/api/matches/id/dismiss')).toBeTrue();
+    expect(config.isProtectedBusinessUrl('/business-api/api/matches-other/id/dismiss')).toBeFalse();
+    expect(config.isProtectedBusinessUrl('https://example.invalid/business-api/api/matches/id/dismiss')).toBeFalse();
     expect(config.isProtectedBusinessUrl('/business-api/api/jobs-other')).toBeFalse();
     expect(config.isProtectedBusinessUrl('/business-api/api/job-discovery/run-other')).toBeFalse();
     expect(config.isProtectedBusinessUrl('/business-api/api/job-discovery/linkedin-alerts')).toBeTrue();

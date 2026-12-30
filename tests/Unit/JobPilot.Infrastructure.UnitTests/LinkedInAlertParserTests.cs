@@ -1,6 +1,7 @@
 using System.Text;
 using JobPilot.Application.Exceptions;
 using JobPilot.Application.UseCases.Jobs.LinkedInAlerts;
+using JobPilot.Application.UseCases.JobMatches;
 using JobPilot.Infrastructure.Jobs;
 using Xunit;
 
@@ -11,12 +12,98 @@ public sealed class LinkedInAlertParserTests
     private readonly LinkedInAlertParser parser = new();
 
     [Fact]
+    public async Task MultiJobAlert_LocalAndAmbiguousLabels_DoNotLeakIntoNormalizedEvidence()
+    {
+        const string body = """
+            Developer
+            Salary: USD 6000/month; Remote; US residents only
+            https://linkedin.com/jobs/view/1234567
+            Designer
+            Salary: EUR 5000/year; Remote: maybe
+            https://linkedin.com/jobs/view/7654321
+            Analyst
+            https://linkedin.com/jobs/view/7654322
+            """;
+        var jobs = (await ParseAsync(body)).Jobs;
+        Assert.Equal(3, jobs.Count);
+        Assert.Equal("LinkedIn job 1234567", jobs.Single(job => job.ExternalId == "1234567").Title);
+        Assert.Equal("LinkedIn job 7654321", jobs.Single(job => job.ExternalId == "7654321").Title);
+        Assert.Equal("LinkedIn job 7654322", jobs.Single(job => job.ExternalId == "7654322").Title);
+        Assert.All(jobs, job =>
+        {
+            Assert.Null(job.Normalized);
+            Assert.Null(job.Salary);
+            Assert.Null(job.Remote);
+            Assert.Null(job.PublishedAt);
+            Assert.False(job.Metadata!.ContainsKey("linkedin.titleEvidence"));
+        });
+    }
+
+    [Theory]
+    [InlineData("<a href=\"https://linkedin.com/jobs/view/1234567\">Company: Developer</a>")]
+    [InlineData("<a href=\"https://linkedin.com/jobs/view/1234567\" style=\"display:none\">Developer</a>")]
+    [InlineData("<a href=\"https://linkedin.com/jobs/view/1234567\">Developer</a><a href=\"https://linkedin.com/jobs/view/1234567\">Designer</a>")]
+    public async Task AmbiguousOrConflictingAnchors_DoNotProvideTitleEvidence(string body)
+    {
+        var job = Assert.Single((await ParseAsync(body)).Jobs);
+        Assert.Equal("LinkedIn job 1234567", job.Title);
+        Assert.Equal("untrusted-v2", job.Metadata!["linkedin.titleEvidence"]);
+    }
+
+    [Theory]
+    [InlineData("<!-- <a href=\"https://linkedin.com/jobs/view/1234567\">Developer</a> -->")]
+    [InlineData("<div hidden><a href=\"https://linkedin.com/jobs/view/1234567\">Developer</a></div>")]
+    [InlineData("<script><a href=\"https://linkedin.com/jobs/view/1234567\">Developer</a></script>")]
+    [InlineData("<template><a href=\"https://linkedin.com/jobs/view/1234567\">Developer</a></template>")]
+    public async Task AnchorInUnverifiedContext_IsNotTitleEvidence(string body)
+    {
+        var job = Assert.Single((await ParseAsync(body)).Jobs);
+        Assert.Equal("untrusted-v2", job.Metadata!["linkedin.titleEvidence"]);
+        Assert.Equal("TITLE_UNCONFIRMED", EvaluateTitle(job));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Multipart_TitleEvidenceIsIndependentOfPartOrder_AndConflictCannotBeReversed(bool htmlFirst, bool conflict)
+    {
+        const string url = "https://linkedin.com/jobs/view/1234567";
+        var plain = $"Content-Type: text/plain\n\n{url}?trk=plain";
+        var html = $"Content-Type: text/html\n\n<a href=\"{url}?trk=html\">Developer</a>";
+        var parts = htmlFirst ? new[] { html, plain } : new[] { plain, html };
+        var sections = conflict ? parts.Concat([$"Content-Type: text/html\n\n<a href=\"{url}\">Designer</a>", html]) : parts;
+        var body = "MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=jobs\n\n--jobs\n" +
+            string.Join("\n--jobs\n", sections) + "\n--jobs--";
+        var job = Assert.Single((await ParseAsync(body, "alert.eml")).Jobs);
+        Assert.Equal(conflict ? "LinkedIn job 1234567" : "Developer", job.Title);
+        Assert.Equal(conflict ? "untrusted-v2" : "anchor-text-v2", job.Metadata!["linkedin.titleEvidence"]);
+        Assert.Equal(conflict ? "TITLE_UNCONFIRMED" : "TITLE_MATCH", EvaluateTitle(job));
+        var reversed = htmlFirst ? new[] { plain, html } : new[] { html, plain };
+        var reversedSections = conflict ? reversed.Concat([$"Content-Type: text/html\n\n<a href=\"{url}\">Designer</a>", html]) : reversed;
+        var reversedBody = "MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=jobs\n\n--jobs\n" +
+            string.Join("\n--jobs\n", reversedSections) + "\n--jobs--";
+        var sameEvidence = Assert.Single((await ParseAsync(reversedBody, "alert.eml")).Jobs);
+        Assert.Equal(job.ContentHash, sameEvidence.ContentHash);
+    }
+
+    private static string EvaluateTitle(JobPilot.Application.UseCases.Jobs.ProviderJob job)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var title = job.Metadata?.GetValueOrDefault("linkedin.titleEvidence") == "anchor-text-v2" ? job.Title : null;
+        var result = new DeterministicJobFilter().Evaluate(new FilterProfile(["Developer"], [], null, false, null, null, null, 30),
+            new FilterPosting(title, null, null, null, null, null, null, null, null, null), now);
+        return result.Restrictions.Single(r => r.Criterion == "TargetTitles").Code;
+    }
+
+    [Fact]
     public async Task PlainText_ExtractsCanonicalJobWithoutFetching()
     {
         var alert = await ParseAsync("Senior Engineer\nhttps://www.linkedin.com/jobs/view/senior-engineer-1234567890?trackingId=secret");
         var job = Assert.Single(alert.Jobs);
         Assert.Equal("1234567890", job.ExternalId);
-        Assert.Equal("Senior Engineer", job.Title);
+        Assert.Equal("LinkedIn job 1234567890", job.Title);
         Assert.Equal("https://www.linkedin.com/jobs/view/1234567890", job.Url);
         Assert.Equal(64, job.ContentHash.Length);
         Assert.Contains("trackingId=secret", job.Metadata!["linkedin.originalUrl"]);
@@ -113,6 +200,7 @@ public sealed class LinkedInAlertParserTests
         var job = Assert.Single(alert.Jobs);
         Assert.Equal("9876543210", job.ExternalId);
         Assert.Equal("Engenheiro 🚀", job.Title);
+        Assert.Equal("anchor-text-v2", job.Metadata!["linkedin.titleEvidence"]);
         Assert.Equal("New engineering roles", job.Description);
     }
 
@@ -168,7 +256,7 @@ public sealed class LinkedInAlertParserTests
         var job = Assert.Single((await ParseAsync(eml, "alert.eml")).Jobs);
 
         Assert.Equal("1234567", job.ExternalId);
-        Assert.Equal("Engineer prefix--jobs suffix", job.Title);
+        Assert.Equal("LinkedIn job 1234567", job.Title);
     }
 
     [Theory]
@@ -215,7 +303,7 @@ public sealed class LinkedInAlertParserTests
 
         var alert = await parser.ParseAsync(stream, "alert.eml", default);
 
-        Assert.Equal("Engenheiro sênior", Assert.Single(alert.Jobs).Title);
+        Assert.Equal("LinkedIn job 1234567", Assert.Single(alert.Jobs).Title);
     }
 
     [Fact]

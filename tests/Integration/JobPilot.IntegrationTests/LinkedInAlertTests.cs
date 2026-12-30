@@ -18,6 +18,132 @@ public sealed class LinkedInAlertTests
     private const string Alert = "Engineer\nhttps://www.linkedin.com/jobs/view/software-engineer-1234567890?trk=alert";
 
     [Fact]
+    public async Task Reimport_AbsentTitlePreservesEvidence_AndHiddenAnchorInvalidatesIt()
+    {
+        const string url = "https://linkedin.com/jobs/view/1234567";
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var profile = Guid.NewGuid(); var resume = Guid.NewGuid();
+        await using (var seed = scenario.Source.CreateCommand("""
+            INSERT INTO resumes (id, user_id, name) VALUES (@resume, @owner, 'Resume');
+            INSERT INTO search_profiles (id, user_id, resume_id, target_titles, remote_only, minimum_score, maximum_age_days, is_active)
+                VALUES (@profile, @owner, @resume, ARRAY['Developer'], false, 0, 30, true);
+            """))
+        {
+            seed.Parameters.AddWithValue("resume", resume); seed.Parameters.AddWithValue("profile", profile);
+            seed.Parameters.AddWithValue("owner", TestJwt.UserId); await seed.ExecuteNonQueryAsync();
+        }
+        using (var first = TextInput($"<a href=\"{url}\">Developer</a>"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", first)).StatusCode);
+        string hash;
+        await using (var query = scenario.Source.CreateCommand("SELECT content_hash FROM job_postings WHERE external_id = '1234567'"))
+            hash = (string)(await query.ExecuteScalarAsync())!;
+        using (var plain = TextInput(url))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", plain)).StatusCode);
+        await using (var query = scenario.Source.CreateCommand("SELECT title, content_hash, version, metadata->>'linkedin.titleEvidence' FROM job_postings WHERE external_id = '1234567'"))
+        await using (var row = await query.ExecuteReaderAsync())
+        {
+            Assert.True(await row.ReadAsync()); Assert.Equal("Developer", row.GetString(0)); Assert.Equal(hash, row.GetString(1));
+            Assert.Equal(1, row.GetInt64(2)); Assert.Equal("anchor-text-v2", row.GetString(3));
+        }
+        var path = $"/api/search-profiles/{profile}/matches";
+        Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync(path + "/refresh", null)).StatusCode);
+        var match = Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>(path)).EnumerateArray());
+        Assert.Contains(match.GetProperty("restrictions").EnumerateArray(), r => r.GetProperty("code").GetString() == "TITLE_MATCH");
+        using (var hidden = TextInput($"<div hidden><a href=\"{url}\">Developer</a></div>"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", hidden)).StatusCode);
+        await using (var query = scenario.Source.CreateCommand("SELECT title, content_hash, version, metadata->>'linkedin.titleEvidence' FROM job_postings WHERE external_id = '1234567'"))
+        await using (var row = await query.ExecuteReaderAsync())
+        {
+            Assert.True(await row.ReadAsync()); Assert.Equal("LinkedIn job 1234567", row.GetString(0)); Assert.NotEqual(hash, row.GetString(1));
+            Assert.Equal(2, row.GetInt64(2)); Assert.Equal("untrusted-v2", row.GetString(3));
+        }
+        Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync(path + "/refresh", null)).StatusCode);
+        match = Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>(path)).EnumerateArray());
+        Assert.Contains(match.GetProperty("restrictions").EnumerateArray(), r => r.GetProperty("code").GetString() == "TITLE_UNCONFIRMED");
+    }
+
+    [Fact]
+    public async Task Refresh_AmbiguousLabelAndExplicitAnchor_OnlyAnchorConfirmsTitle()
+    {
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        var resume = Guid.NewGuid(); var profile = Guid.NewGuid();
+        await using (var seed = scenario.Source.CreateCommand("""
+            INSERT INTO resumes (id, user_id, name) VALUES (@resume, @owner, 'Resume');
+            INSERT INTO search_profiles (id, user_id, resume_id, target_titles, remote_only, minimum_score, maximum_age_days, is_active)
+                VALUES (@profile, @owner, @resume, ARRAY['Developer'], false, 0, 30, true);
+            """))
+        {
+            seed.Parameters.AddWithValue("resume", resume); seed.Parameters.AddWithValue("profile", profile);
+            seed.Parameters.AddWithValue("owner", TestJwt.UserId); await seed.ExecuteNonQueryAsync();
+        }
+        using (var input = TextInput("Company: Developer\nhttps://linkedin.com/jobs/view/1234567"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input)).StatusCode);
+        using (var input = TextInput("<a href=\"https://linkedin.com/jobs/view/7654321\">Developer</a>"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input)).StatusCode);
+        await using (var legacy = scenario.Source.CreateCommand("""
+            INSERT INTO job_postings (id, user_id, source_id, external_id, title, description, url, content_hash)
+            SELECT gen_random_uuid(), user_id, id, '8888888', 'Developer', '', 'https://www.linkedin.com/jobs/view/8888888', repeat('a',64)
+            FROM job_sources WHERE user_id = @owner AND provider = 'linkedin-alert';
+            """))
+        {
+            legacy.Parameters.AddWithValue("owner", TestJwt.UserId); await legacy.ExecuteNonQueryAsync();
+        }
+        var path = $"/api/search-profiles/{profile}/matches";
+        Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync(path + "/refresh", null)).StatusCode);
+        var matches = (await scenario.Owner.GetFromJsonAsync<JsonElement>(path)).EnumerateArray().ToArray();
+        Assert.Equal(3, matches.Length);
+        foreach (var match in matches)
+        {
+            var url = match.GetProperty("posting").GetProperty("url").GetString();
+            var title = match.GetProperty("restrictions").EnumerateArray().Single(x => x.GetProperty("criterion").GetString() == "TargetTitles");
+            Assert.Equal(url!.EndsWith("7654321", StringComparison.Ordinal) ? "TITLE_MATCH" : "TITLE_UNCONFIRMED", title.GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task MultiJobLabels_RemainUnknown_ReimportKeepsHashAndDoesNotRevive()
+    {
+        const string alert = """
+            Developer
+            Salary: USD 6000/month; Remote; US residents only
+            https://linkedin.com/jobs/view/1234567
+            Designer
+            Salary: EUR 5000/year; Remote: maybe
+            https://linkedin.com/jobs/view/7654321
+            Analyst
+            https://linkedin.com/jobs/view/7654322
+            """;
+        await using var scenario = await ResumeApiScenario.CreateAsync();
+        using (var input = TextInput(alert))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input)).StatusCode);
+        var hashes = new Dictionary<string, string>();
+        await using (var command = scenario.Source.CreateCommand("SELECT external_id, content_hash, salary, salary_currency, remote, hiring_eligibility FROM job_postings ORDER BY external_id"))
+        await using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
+            {
+                hashes.Add(reader.GetString(0), reader.GetString(1));
+                for (var i = 2; i < 6; i++) Assert.True(reader.IsDBNull(i));
+            }
+        Assert.Equal(3, hashes.Count);
+        await using (var delete = scenario.Source.CreateCommand("UPDATE job_postings SET deleted_at = now(), version = version + 1 WHERE external_id = '1234567'"))
+            await delete.ExecuteNonQueryAsync();
+        using (var later = TextInput(alert + "\nUnrelated footer"))
+            Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", later)).StatusCode);
+        await using var verify = scenario.Source.CreateCommand("SELECT external_id, content_hash, version, deleted_at IS NOT NULL FROM job_postings ORDER BY external_id");
+        await using var rows = await verify.ExecuteReaderAsync();
+        var count = 0;
+        while (await rows.ReadAsync())
+        {
+            count++;
+            var id = rows.GetString(0);
+            Assert.Equal(hashes[id], rows.GetString(1));
+            Assert.Equal(id == "1234567" ? 2 : 1, rows.GetInt64(2));
+            Assert.Equal(id == "1234567", rows.GetBoolean(3));
+        }
+        Assert.Equal(3, count);
+    }
+
+    [Fact]
     public async Task ManualTextImport_IsAuthenticatedIdempotentOwnerScopedAndReviewable()
     {
         await using var scenario = await ResumeApiScenario.CreateAsync();
@@ -123,7 +249,7 @@ public sealed class LinkedInAlertTests
             Assert.Equal(HttpStatusCode.OK, (await scenario.Owner.PostAsync("/api/job-discovery/linkedin-alerts", input)).StatusCode);
 
         var job = Assert.Single((await scenario.Owner.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray());
-        Assert.Equal("Engenheiro sênior", job.GetProperty("title").GetString());
+        Assert.Equal("LinkedIn job 7654321", job.GetProperty("title").GetString());
     }
 
     [Fact]
@@ -274,7 +400,7 @@ public sealed class LinkedInAlertTests
         await using (var reader = await retained.ExecuteReaderAsync())
         {
             Assert.True(await reader.ReadAsync());
-            Assert.Equal("Engineer", reader.GetString(0));
+            Assert.Equal("LinkedIn job 1234567890", reader.GetString(0));
             Assert.Equal(2, reader.GetInt64(1));
             Assert.True(reader.GetBoolean(2));
         }

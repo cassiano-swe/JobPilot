@@ -1,5 +1,5 @@
 # JobPilot backlog
-CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03, CP04 and CP05 are merged. CP06 is merged (PR #18); CP07 is next, with owner-approved design pending documentation merge and implementation. TEMPLATE-001 is deferred by the owner and non-blocking. Execute in dependency order, with owner-reviewed PRs.
+CP00, CP01, TECH-001, TECH-002, CP01-R01, CP02, CP03, CP04 and CP05 are merged. CP06 is merged (PR #18); CP07 implementation is in PR #20; independent final review and owner merge remain outstanding. TEMPLATE-001 is deferred by the owner and non-blocking. Execute in dependency order, with owner-reviewed PRs.
 | ID | Scope | Dependencies |
 |---|---|---|
 | CP00 | Template bootstrap — merged | None |
